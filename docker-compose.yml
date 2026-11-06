@@ -16,7 +16,27 @@ services:
     hostname: leo-server
     restart: unless-stopped
     network_mode: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     stop_grace_period: 20s
+    devices:
+      - /dev/nvidia0
+      - /dev/nvidia1
+      - /dev/nvidiactl
+      - /dev/nvidia-modeset
+      - /dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools
+      - /dev/nvidia-caps/nvidia-cap1
+      - /dev/nvidia-caps/nvidia-cap2
+    device_cgroup_rules:
+      - "c 195:* rmw"
+      - "c 236:* rmw"
+      - "c 511:* rmw"
     working_dir: /opt/leo
     environment:
       LEO_CONFIG: /opt/leo/config/robot.yaml
@@ -26,6 +46,8 @@ services:
       SSH_PORT: ${SSH_PORT:-2222}
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
     volumes:
       - /home/kondrashov_k/Leosha:/opt/leo
       - leo-config:/opt/leo/config

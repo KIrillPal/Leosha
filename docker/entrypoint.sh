@@ -19,14 +19,6 @@ if [[ ! -f /opt/leo/config/robot.yaml ]]; then
 fi
 chown -R "$LEO_USER:$LEO_USER" /opt/leo/config /opt/leo/data /opt/leo/logs
 
-# The checkout is the host repository. colcon output lives in that tree and is gitignored.
-if [[ ! -f /opt/leo/src/server/install/setup.bash ]]; then
-  runuser -u "$LEO_USER" -- \
-    env HOME="$LEO_HOME" USER="$LEO_USER" LOGNAME="$LEO_USER" \
-    bash -lc 'source /opt/ros/humble/setup.bash && cd /opt/leo/src/server && colcon build --symlink-install' \
-    >> /opt/leo/logs/server.log 2>&1
-fi
-
 install -d -m 700 -o "$LEO_USER" -g "$LEO_USER" "$LEO_HOME/.ssh"
 if [[ -d /mnt/host-ssh ]]; then
   if [[ -f /mnt/host-ssh/id_rsa ]]; then
@@ -102,7 +94,7 @@ start_server() {
     ROS_LOG_DIR=/opt/leo/logs/ros \
     ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}" \
     LEO_SIM="${LEO_SIM:-}" \
-    bash /usr/local/bin/leo-start-server.sh >> /opt/leo/logs/server.log 2>&1 &
+    /usr/bin/leo-server >> /opt/leo/logs/server.log 2>&1 &
   server_pid=$!
 }
 

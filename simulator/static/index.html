@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Симулятор возврата на траекторию</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #121418;
+      --panel: #1a1e24;
+      --line: #2c323b;
+      --text: #e7e2d8;
+      --muted: #9aa093;
+      --astar: #e6c35c;
+      --mppi: #3ec6e0;
+      --ret: #f4f1ea;
+      --true: #ef7d3c;
+      --odom: #8eb4ff;
+      --realodom: #d4a0ff;
+      --goal: #7dce6a;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "Segoe UI", sans-serif; }
+    body { display: flex; min-height: 100%; }
+    #stage { flex: 1; position: relative; min-width: 0; }
+    canvas#map { width: 100%; height: 100%; display: block; cursor: crosshair; }
+    aside {
+      width: 360px;
+      background: var(--panel);
+      border-left: 1px solid var(--line);
+      padding: 16px 16px 28px;
+      overflow: auto;
+    }
+    h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+    p.lead { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+    .row { display: flex; gap: 8px; margin-bottom: 12px; }
+    select, button {
+      background: #242a32;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font: inherit;
+    }
+    button { cursor: pointer; }
+    button:hover, select:hover { border-color: #4c5562; }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+    .swatch { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; }
+    .stats { font-variant-numeric: tabular-nums; font-size: 13px; line-height: 1.55; margin-bottom: 12px; }
+    .stats b { color: var(--text); font-weight: 600; }
+    .status { min-height: 1.2em; color: var(--goal); font-size: 13px; margin-bottom: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+    th, td { text-align: right; padding: 3px 0 3px 8px; border-bottom: 1px solid #262c34; }
+    th:first-child, td:first-child { text-align: left; color: var(--muted); }
+    th { color: var(--muted); font-weight: 500; }
+    h2 { font-size: 13px; margin: 16px 0 6px; font-weight: 600; }
+    .plot { width: 100%; height: 120px; background: #14181d; border-radius: 6px; display: block; }
+    .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div id="stage"><canvas id="map"></canvas></div>
+  <aside>
+    <h1>Возврат на траекторию</h1>
+    <p class="lead">Клик по карте задаёт новую цель. Жёлтый путь — A*, голубой — план эталонной модели, белый — кривая, по которой едет LQR.</p>
+    <div class="row">
+      <select id="map-select"></select>
+      <select id="planner" title="Планировщик">
+        <option value="mppi">MPPI</option>
+        <option value="mpc">MPC</option>
+        <option value="icem">iCEM</option>
+        <option value="dial">DIAL-MPC</option>
+        <option value="inverse">Inverse</option>
+        <option value="cpp">C++ shooter</option>
+      </select>
+      <button id="reset" type="button">Новый заезд</button>
+    </div>
+    <div class="row">
+      <select id="odom-mode" title="Поза для планировщика и LQR">
+        <option value="estimate">Оценка</option>
+        <option value="real">Реальная одометрия</option>
+      </select>
+    </div>
+    <div class="legend">
+      <span><i class="swatch" style="background:var(--astar)"></i>A*</span>
+      <span><i class="swatch" style="background:var(--mppi)"></i><span id="plan-name">MPPI</span></span>
+      <span><i class="swatch" style="background:var(--ret)"></i>возврат</span>
+      <span><i class="swatch" style="background:var(--true);height:8px"></i>истина</span>
+      <span><i class="swatch" style="background:var(--odom);height:8px"></i>оценка</span>
+      <span><i class="swatch" style="background:var(--realodom);height:8px"></i>реальная одометрия</span>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="stats" id="stats"></div>
+    <h2>Мотор</h2>
+    <table id="motor"></table>
+    <h2>Сервопривод</h2>
+    <table id="servo"></table>
+    <h2>Датчик скорости</h2>
+    <canvas class="plot" id="speed-curve" width="320" height="120"></canvas>
+    <h2>Датчик угла</h2>
+    <canvas class="plot" id="steer-curve" width="320" height="120"></canvas>
+    <p class="hint" id="bias"></p>
+  </aside>
+  <script>
+    const mapCanvas = document.getElementById("map");
+    const ctx = mapCanvas.getContext("2d");
+    const mapSelect = document.getElementById("map-select");
+    let grid = null;
+    let gridName = "";
+    let state = null;
+    let view = { pad: 16, scale: 1, mapW: 1, mapH: 1 };
+
+    function resize() {
+      mapCanvas.width = mapCanvas.clientWidth;
+      mapCanvas.height = mapCanvas.clientHeight;
+      draw();
+    }
+    window.addEventListener("resize", resize);
+
+    function worldToScreen(x, y) {
+      return [view.pad + x * view.scale, view.pad + (view.mapH - y) * view.scale];
+    }
+
+    function screenToWorld(px, py) {
+      return [(px - view.pad) / view.scale, view.mapH - (py - view.pad) / view.scale];
+    }
+
+    function fit() {
+      if (!state) return;
+      view.mapW = state.width * state.resolution;
+      view.mapH = state.height * state.resolution;
+      const scale = Math.min(
+        (mapCanvas.width - view.pad * 2) / view.mapW,
+        (mapCanvas.height - view.pad * 2) / view.mapH
+      );
+      view.scale = Math.max(scale, 0.01);
+    }
+
+    function drawGrid() {
+      if (!grid) return;
+      const off = document.createElement("canvas");
+      off.width = grid.width;
+      off.height = grid.height;
+      const image = off.getContext("2d").createImageData(grid.width, grid.height);
+      for (let i = 0; i < grid.grid.length; i++) {
+        const occ = grid.grid[i] === "#";
+        const p = i * 4;
+        image.data[p] = occ ? 68 : 24;
+        image.data[p + 1] = occ ? 74 : 27;
+        image.data[p + 2] = occ ? 84 : 32;
+        image.data[p + 3] = 255;
+      }
+      off.getContext("2d").putImageData(image, 0, 0);
+      mapCanvas._grid = off;
+    }
+
+    function poly(points, color, width) {
+      if (!points || points.length < 2) return;
+      ctx.beginPath();
+      points.forEach((point, index) => {
+        const [sx, sy] = worldToScreen(point[0], point[1]);
+        if (index === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+
+    function robot(pose, color, alpha) {
+      if (!pose) return;
+      const [sx, sy] = worldToScreen(pose.x, pose.y);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-pose.yaw);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      const length = 0.28 * view.scale;
+      const width = 0.16 * view.scale;
+      ctx.fillRect(-length * 0.4, -width / 2, length, width);
+      ctx.fillStyle = "#1a1a1a";
+      ctx.fillRect(length * 0.35, -width * 0.28, length * 0.18, width * 0.56);
+      ctx.restore();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
+      if (!state) return;
+      fit();
+      if (mapCanvas._grid) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          mapCanvas._grid,
+          view.pad,
+          view.pad,
+          view.mapW * view.scale,
+          view.mapH * view.scale
+        );
+      }
+      poly(state.odom_trail, "rgba(142,180,255,0.45)", 1.5);
+      poly(state.real_trail, "rgba(212,160,255,0.45)", 1.5);
+      poly(state.trail, "rgba(239,125,60,0.45)", 2);
+      poly(state.astar, "#e6c35c", 2);
+      poly(state.mppi, "#3ec6e0", 2.5);
+      poly(state.ret, "#f7f4ea", 2);
+      mark(state.start, "#d0d4dc");
+      mark(state.goal, "#7dce6a");
+      if (state.ref) mark(state.ref, "#f7f4ea");
+      const estimateOn = state.odom_mode !== "real";
+      robot(state.estimate || state.odom, "#8eb4ff", estimateOn ? 0.85 : 0.28);
+      robot(state.real_odom, "#d4a0ff", estimateOn ? 0.28 : 0.85);
+      robot(state.true, "#ef7d3c", 1);
+    }
+
+    function mark(point, color) {
+      if (!point) return;
+      const [sx, sy] = worldToScreen(point.x, point.y);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+
+    function table(id, rows) {
+      const head = "<tr><th>параметр</th><th>эталон</th><th>реальность</th></tr>";
+      const body = rows.map((row) => {
+        const delta = Math.abs(row.real - row.ref) / Math.max(Math.abs(row.ref), 1e-9);
+        const color = delta > 0.08 ? "#efb15a" : "inherit";
+        return `<tr><td>${row.name}</td><td>${fmt(row.ref)}</td><td style="color:${color}">${fmt(row.real)}</td></tr>`;
+      }).join("");
+      document.getElementById(id).innerHTML = head + body;
+    }
+
+    function fmt(value) {
+      if (Math.abs(value) >= 100 || (Math.abs(value) > 0 && Math.abs(value) < 0.001)) return value.toExponential(2);
+      return value.toFixed(4);
+    }
+
+    function plotCurve(canvas, sensor) {
+      const g = canvas.getContext("2d");
+      const w = canvas.width;
+      const h = canvas.height;
+      g.clearRect(0, 0, w, h);
+      const xs = sensor.x;
+      const ys = sensor.y;
+      const lo = Math.min(xs[0], ys[0]);
+      const hi = Math.max(xs[xs.length - 1], ys[ys.length - 1]);
+      const pad = 12;
+      const mapx = (v) => pad + (v - lo) / (hi - lo) * (w - pad * 2);
+      const mapy = (v) => h - pad - (v - lo) / (hi - lo) * (h - pad * 2);
+      g.strokeStyle = "#3c4450";
+      g.beginPath();
+      g.moveTo(mapx(lo), mapy(lo));
+      g.lineTo(mapx(hi), mapy(hi));
+      g.stroke();
+      g.strokeStyle = "#e7e2d8";
+      g.lineWidth = 1.6;
+      g.beginPath();
+      xs.forEach((x, i) => {
+        const px = mapx(x);
+        const py = mapy(ys[i]);
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      });
+      g.stroke();
+    }
+
+    async function loadGrid() {
+      const response = await fetch("/api/map");
+      grid = await response.json();
+      gridName = grid.map;
+      mapCanvas._grid = null;
+      drawGrid();
+    }
+
+    let polling = false;
+
+    async function tick() {
+      if (polling) return;
+      polling = true;
+      try {
+        const response = await fetch("/api/state", { cache: "no-store" });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        state = await response.json();
+        if (mapSelect.options.length === 0) {
+          state.maps.forEach((name) => {
+            const option = document.createElement("option");
+            option.value = name;
+            option.textContent = name;
+            mapSelect.appendChild(option);
+          });
+        }
+        if (state.map !== mapSelect.value) mapSelect.value = state.map;
+        if (gridName !== state.map) await loadGrid();
+        document.getElementById("status").textContent = state.message || "";
+        const planner = document.getElementById("planner");
+        if (state.planner && planner.value !== state.planner) planner.value = state.planner;
+        const planLabels = { mppi: "MPPI", mpc: "MPC", icem: "iCEM", dial: "DIAL-MPC", inverse: "Inverse", cpp: "C++ shooter" };
+        document.getElementById("plan-name").textContent = planLabels[state.planner] || state.planner;
+        const odomMode = document.getElementById("odom-mode");
+        if (state.odom_mode && odomMode.value !== state.odom_mode) odomMode.value = state.odom_mode;
+        const m = state.mrac;
+        document.getElementById("stats").innerHTML =
+          `t = <b>${state.t.toFixed(2)}</b> с, горизонт ${Number(state.horizon ?? 0).toFixed(1)} с<br>` +
+          `v истина / замер / эталон = <b>${state.true.v.toFixed(2)}</b> / ${m.v.y.toFixed(2)} / ${m.v.ym.toFixed(2)} м/с<br>` +
+          `δ истина / замер / эталон = <b>${state.true.delta.toFixed(3)}</b> / ${m.d.y.toFixed(3)} / ${m.d.ym.toFixed(3)} рад<br>` +
+          `команда v, δ = ${m.v.g.toFixed(2)} м/с, ${m.d.g.toFixed(3)} рад<br>` +
+          `MRAC мотор ky, kg = ${m.v.ky.toFixed(3)}, ${m.v.kg.toFixed(3)}<br>` +
+          `MRAC руль ky, kg = ${m.d.ky.toFixed(3)}, ${m.d.kg.toFixed(3)}`;
+        table("motor", state.params.motor);
+        table("servo", state.params.servo);
+        plotCurve(document.getElementById("speed-curve"), state.sensors.v);
+        plotCurve(document.getElementById("steer-curve"), state.sensors.d);
+        document.getElementById("bias").textContent =
+          `Смещение шума: скорость ${state.sensors.v.bias.toFixed(3)} м/с, угол ${state.sensors.d.bias.toFixed(4)} рад. Полюса эталона αv=${state.alpha_v.toFixed(2)}, αδ=${state.alpha_d.toFixed(2)}.`;
+        if (mapCanvas.width !== mapCanvas.clientWidth || mapCanvas.height !== mapCanvas.clientHeight) resize();
+        else draw();
+      } catch (err) {
+        const reason = err && err.message ? err.message : String(err);
+        document.getElementById("status").textContent = "нет связи с симулятором (" + reason + ")";
+      } finally {
+        polling = false;
+      }
+    }
+
+    mapCanvas.addEventListener("click", (event) => {
+      if (!state) return;
+      const rect = mapCanvas.getBoundingClientRect();
+      const [x, y] = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+      fetch("/api/goal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ x, y }) });
+    });
+
+    document.getElementById("reset").addEventListener("click", () => {
+      fetch("/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ map: mapSelect.value })
+      });
+    });
+
+    mapSelect.addEventListener("change", () => {
+      fetch("/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ map: mapSelect.value })
+      });
+    });
+
+    document.getElementById("planner").addEventListener("change", (event) => {
+      fetch("/api/planner", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: event.target.value })
+      });
+    });
+
+    document.getElementById("odom-mode").addEventListener("change", (event) => {
+      fetch("/api/odom", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: event.target.value })
+      });
+    });
+
+    resize();
+    setInterval(tick, 100);
+  </script>
+</body>
+</html>

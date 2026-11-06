@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Launch the workspace built into the image at /opt/leo_ws.
+set -e
+
+launch_pid=""
+stopping=0
+
+stop_launch() {
+  local pid="${launch_pid:-}"
+  if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
+    return
+  fi
+  kill -INT -- "-${pid}" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
+  local i
+  for i in 1 2 3 4 5 6 7 8; do
+    kill -0 "$pid" 2>/dev/null || return
+    sleep 0.25
+  done
+  kill -KILL -- "-${pid}" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+
+on_signal() {
+  if [[ "$stopping" == 1 ]]; then
+    if [[ -n "${launch_pid:-}" ]]; then
+      kill -KILL -- "-${launch_pid}" 2>/dev/null || true
+      kill -KILL "$launch_pid" 2>/dev/null || true
+    fi
+    exit 0
+  fi
+  stopping=1
+  stop_launch
+  exit 0
+}
+
+trap on_signal INT TERM
+
+server_ip=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ip)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "leo-server: --ip needs an address" >&2
+        exit 1
+      fi
+      server_ip="$2"
+      shift 2
+      ;;
+    *)
+      echo "leo-server: unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+source /opt/ros/humble/setup.bash
+source /opt/leo_ws/install/setup.bash
+cd /opt/leo/src/server
+set -a
+source .env
+set +a
+PYTHONPATH="/opt/leo/src/shared${PYTHONPATH:+:$PYTHONPATH}" \
+  python3 -c 'from leo_protocol.console import initializing_line, write; write(initializing_line())'
+export LEO_INIT_ANNOUNCED=1
+if terminal=$(tty); then
+  export LEO_TTY="$terminal"
+fi
+launch_args=()
+if [[ -n "$server_ip" ]]; then
+  launch_args+=("server:=${server_ip}")
+fi
+if [[ -n "${LEO_SIM:-}" ]]; then
+  launch_args+=("sim:=${LEO_SIM}")
+fi
+# Background jobs inherit an ignored SIGINT. Reset it, or Ctrl+C never reaches launch.
+setsid python3 -c 'import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' \
+  ros2 launch leo_server leo.launch.py "${launch_args[@]}" &
+launch_pid=$!
+set +e
+wait "$launch_pid"
+status=$?
+set -e
+trap '' INT TERM
+exit "$status"

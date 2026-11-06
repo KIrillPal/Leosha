@@ -70,18 +70,17 @@ USER root
 
 COPY docker/constraints.txt /tmp/constraints.txt
 # Debian sympy/numpy are distutils installs, so pip cannot uninstall them.
-# --ignore-installed writes the new copy under /usr/local. Torch is the CPU wheel:
-# the PyPI wheel pulls the CUDA 13 stack. The +cpu build is only on the PyTorch index,
-# so later installs keep that index and the frozen pin.
+# Torch is the CUDA 12.1 wheel: V100 (sm_70) and driver 560. The +cu121 build
+# lives only on the PyTorch index, so later installs keep that index and the pin.
 RUN python3 -m pip install --no-cache-dir --upgrade pip \
     && python3 -m pip install --no-cache-dir --ignore-installed \
         -c /tmp/constraints.txt \
         'torch==2.4.1' 'torchvision==0.19.1' \
-        --index-url https://download.pytorch.org/whl/cpu
+        --index-url https://download.pytorch.org/whl/cu121
 RUN python3 -m pip freeze | grep -E '^(torch|torchvision)==' >> /tmp/constraints.txt \
     && python3 -m pip install --no-cache-dir --ignore-installed \
         -c /tmp/constraints.txt \
-        --extra-index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://download.pytorch.org/whl/cu121 \
         'numpy>=1.21,<1.25' \
         'msgpack>=1.0' \
         'pyzmq>=22.0' \
@@ -95,16 +94,17 @@ RUN python3 -m pip freeze | grep -E '^(torch|torchvision)==' >> /tmp/constraints
         'onnxruntime>=1.16' \
     && python3 -m pip install --no-cache-dir --ignore-installed \
         -c /tmp/constraints.txt \
-        --extra-index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://download.pytorch.org/whl/cu121 \
         'numpy>=1.21,<1.25' \
     && rm -rf /root/.cache/pip
 
 COPY . /opt/leo
+# Install space stays outside /opt/leo so the repository bind mount does not hide it.
 RUN python3 -m pip install --no-cache-dir --no-deps \
         -e /opt/leo/src/shared \
         -e /opt/leo/src/client \
         -e /opt/leo/src/server \
-    && bash -c 'source /opt/ros/humble/setup.bash && cd /opt/leo/src/server && colcon build --symlink-install' \
+    && bash -c 'source /opt/ros/humble/setup.bash && cd /opt/leo/src/server && colcon build --symlink-install --build-base /opt/leo_ws/build --install-base /opt/leo_ws/install' \
     && rm -rf /opt/leo/src/server/log /root/.cache/pip \
     && mkdir -p /opt/leo-seed \
     && cp /opt/leo/config/robot.yaml /opt/leo-seed/robot.yaml
@@ -112,9 +112,10 @@ RUN python3 -m pip install --no-cache-dir --no-deps \
 COPY docker/zshrc /home/leo/.zshrc
 COPY docker/p10k.zsh /home/leo/.p10k.zsh
 COPY docker/sshd.conf /etc/ssh/sshd_config.d/leo.conf
+COPY docker/leo-server /usr/bin/leo-server
 COPY docker/entrypoint.sh /usr/local/bin/leo-entrypoint.sh
 COPY docker/start-server.sh /usr/local/bin/leo-start-server.sh
-RUN chmod 755 /usr/local/bin/leo-entrypoint.sh /usr/local/bin/leo-start-server.sh \
+RUN chmod 755 /usr/bin/leo-server /usr/local/bin/leo-entrypoint.sh /usr/local/bin/leo-start-server.sh \
     && chown leo:leo /home/leo/.zshrc /home/leo/.p10k.zsh \
     && ssh-keygen -A
 
