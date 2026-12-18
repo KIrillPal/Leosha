@@ -1,5 +1,9 @@
 # LEO2
 
+[Робот Лёша · 3D-модель, механика, подключение модулей, ROS 2 и калибровка](docs/robot/README.md)
+
+The checked-in robot profile is out of date for the physical build. Verify geometry, wiring and actuator limits before running on hardware.
+
 Off-board control for the LEO robot. The robot runs a thin client. The server runs one ROS 2 node per job. Every setting is in [`config/robot.yaml`](config/robot.yaml).
 
 The original tree in `../LEO` is unchanged.

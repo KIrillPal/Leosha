@@ -34,7 +34,8 @@ flowchart LR
   mon[monitor]
   client -->|telemetry| bridge
   bridge -->|commands m/s rad deg| client
-  bridge -->|/scan /camera/image/compressed /joint_states /imu /robot/applied| odom
+  bridge -->|/scan /imu /robot/applied /robot/status| odom
+  bridge -->|/scan /joint_states| mode
   bridge -->|/camera/image/compressed| vision
   vision -->|/vision/persons| mode
   web -->|/teleop/input and mode param| mode
@@ -52,7 +53,7 @@ Launch file: `src/server/launch/leo.launch.py`. It passes `--config` and sets `L
 - `base_link -> laser` at the lidar mount
 - `base_link -> head_base` at the head mount
 
-`robot_bridge` then publishes `head_base -> head_yaw -> camera` from the measured pan and tilt.
+`robot_bridge` then publishes `head_base -> head_yaw -> camera` from the last commanded servo positions converted back to pan and tilt. See the [physical frame offsets](robot/geometry.md).
 
 `/cmd/drive` and `/robot/applied` use `ackermann_msgs/AckermannDriveStamped` when that package is installed. Otherwise both ends use `geometry_msgs/TwistStamped`: `linear.x` is m/s and `angular.z` is steering radians. `common/drive.py` is the only place that chooses.
 
@@ -108,7 +109,7 @@ Until the first command arrives the actuators stay on that neutral output. If co
 
 `drive.py`, `head.py` and `person_tracker.py` are the shared pieces. `staring` and `silly_following` both use `PersonTracker` and one `FriendDB`.
 
-On a switch the controller throws away the behaviour objects and builds new ones from the latest measured joint angles. Held keys, the search sweep, the follow phase and a stored autonomy target all go away. Entering a SLAM mode restarts `slam_toolbox`, so the previous map is gone, and calls `/odometry/reset`. That service drops the scan-match history and widens the covariance. It does not zero the pose, and it does not move the servos. Leaving a SLAM mode stops the slam process.
+On a switch the controller throws away the behaviour objects and builds new ones from the latest reported joint commands. Held keys, the search sweep, the follow phase and a stored autonomy target all go away. Entering a SLAM mode restarts `slam_toolbox`, so the previous map is gone, and calls `/odometry/reset`. That service drops the scan-match history and widens the covariance. It does not zero the pose, and it does not move the servos. Leaving a SLAM mode stops the slam process.
 
 The mode always starts at `pause`. Nothing is written to a state file.
 
@@ -127,7 +128,7 @@ The mode always starts at `pause`. Nothing is written to a state file.
 
 This replaces the old loop where slam_toolbox's own pose was published back as `odom -> base_link`.
 
-Lidar scans are resampled on the robot onto one fixed counter-clockwise grid: `angle_min = -pi`, `increment = 2 pi / num_rays`. Empty bins and the rear blind zone are NaN. slam_toolbox keeps the first scan's angle model, so later scans have to share it. `minimum_travel_distance` and `minimum_travel_heading` are 0.1, and the laser range is clipped to the real lidar.
+Lidar scans are resampled on the robot onto one fixed counter-clockwise grid: `angle_min = -pi`, `increment = 2 pi / num_rays`. Empty bins and returns closer than the configured threshold in the rear blind zone are NaN. slam_toolbox keeps the first scan's angle model, so later scans have to share it. `minimum_travel_distance` and `minimum_travel_heading` are 0.1, and the laser range is clipped to the real lidar.
 
 ## Mock robot
 
