@@ -28,7 +28,11 @@ from simulator.config import (
 from simulator.control import MRAC, finite_lqr, tracking_command
 from simulator.maps import grid_string, list_maps, load_map
 import simulator.planning as planning
+from simulator.clothoid import clothoid_path
 from simulator.cpp_shooter import cpp_shooter
+from simulator.hybrid_astar import hybrid_astar
+from simulator.kino import kinodynamic_path
+from simulator.racecar import REPLAN_GAP_S, race_car_path
 from simulator.planning import (
     _keep_steer,
     _roll_nominal,
@@ -56,6 +60,8 @@ from simulator.plant import (
 )
 
 _PLANNERS = ("mppi", "mpc", "icem", "dial", "inverse", "cpp")
+# Grid A* stays the default. The other four are selectable global polylines.
+GLOBAL_MODES = ("astar", "racecar", "hybrid_astar", "kinodynamic", "clothoid")
 _STOCK_TIMING = (MPPI_DT, MPPI_HORIZON, MPPI_SAMPLES)
 # A stop closer than this is still the same point. Farther, and the stretch ends.
 _STUCK_LEAVE_M = 0.25
@@ -71,13 +77,20 @@ def _restore_stock_timing() -> None:
 
 
 class Simulation:
-    def __init__(self) -> None:
+    def __init__(self, planner: str = "mppi", odom_mode: str = "estimate", global_mode: str = "astar") -> None:
+        if planner not in _PLANNERS:
+            raise ValueError(planner)
+        if odom_mode not in ("estimate", "real"):
+            raise ValueError(odom_mode)
+        if global_mode not in GLOBAL_MODES:
+            raise ValueError(global_mode)
         self.lock = threading.Lock()
         self.reference = nominal_actuator()
         names = list_maps()
         self.map_name = names[0] if names else "0.map"
-        self.planner = "mppi"
-        self.odom_mode = "estimate"
+        self.planner = planner
+        self.odom_mode = odom_mode
+        self.global_mode = global_mode
         self._init_run(self.map_name, np.random.default_rng())
 
     def _init_run(self, name: str, rng: np.random.Generator) -> None:
@@ -95,7 +108,10 @@ class Simulation:
         self.odom = Pose(sx, sy, yaw, 0.0, 0.0)
         self.odom_real = Pose(sx, sy, yaw, 0.0, 0.0)
         self.path_xy = np.zeros((0, 2))
+        self.path_speed = None
         self.cell_path = []
+        self.kino_stats = {}
+        self._kino_retry = -1.0
         self.motor = MotorState()
         self.servo = ServoState()
         self.reality = Reality.draw(self.reference["motor"], self.reference["servo"], rng)
@@ -152,9 +168,10 @@ class Simulation:
         self._escape: dict | None = None
         self._plan()
 
-    def reset(self, name: str | None = None) -> None:
+    def reset(self, name: str | None = None, seed: int | None = None) -> None:
+        rng = np.random.default_rng() if seed is None else np.random.default_rng(int(seed))
         with self.lock:
-            self._init_run(name or self.map_name, np.random.default_rng())
+            self._init_run(name or self.map_name, rng)
 
     def set_planner(self, mode: str) -> None:
         if mode not in _PLANNERS:
@@ -178,6 +195,27 @@ class Simulation:
             self.warm = None
             self.command_history = []
             self.plan_time = -1.0
+
+    def set_global_mode(self, mode: str) -> None:
+        if mode not in GLOBAL_MODES:
+            raise ValueError(mode)
+        with self.lock:
+            if self.global_mode == mode:
+                return
+            self.global_mode = mode
+            self.path_xy = np.zeros((0, 2))
+            self.path_speed = None
+            self.cell_path = []
+            self._astar_time = -1.0
+            self._planned_goal = None
+            self._kino_retry = -1.0
+            self.warm = None
+            self.command_history = []
+            self.plan_time = -1.0
+            self._clear_stuck()
+
+    def set_global_method(self, mode: str) -> None:
+        self.set_global_mode(mode)
 
     def _belief(self) -> Pose:
         return self.odom_real if self.odom_mode == "real" else self.odom
@@ -439,20 +477,9 @@ class Simulation:
         return row, col
 
     def _plan(self) -> None:
+        # Belief only. The hidden true pose is not a planning input.
         pose = self._belief()
-        off_path = _distance_to_path(self.path_xy, pose.x, pose.y) > 0.8
-        stale = self.time - self._astar_time > 0.8 or self._planned_goal != self.goal or len(self.path_xy) < 2
-        if off_path or stale:
-            self.cell_path = astar(self.grid, self._vehicle_cell(), self.goal)
-            self.path_xy = path_world(self.grid, self.cell_path)
-            if len(self.path_xy) == 0:
-                self.path_xy = np.array([[pose.x, pose.y]], dtype=float)
-            else:
-                self.path_xy[0] = (pose.x, pose.y)
-            self._astar_time = self.time
-            self._planned_goal = self.goal
-        else:
-            self.path_xy = _trim_path(self.path_xy, pose.x, pose.y)
+        self._update_global_path(pose)
         prev_speed = self.prev_real_speed if self.odom_mode == "real" else self.prev_estimate_speed
         accel = (pose.v - prev_speed) / PHYSICS_DT
         if self.planner == "cpp":
@@ -503,6 +530,174 @@ class Simulation:
         )
         self.plan_time = self.time
 
+    def _update_global_path(self, pose) -> None:
+        """Tracked polyline from the belief pose. Grid A* remains the default."""
+        mode = self.global_mode
+        if mode == "racecar":
+            self._refresh_racecar(pose)
+        elif mode == "hybrid_astar":
+            self._refresh_hybrid(pose)
+        elif mode == "kinodynamic":
+            self._refresh_kino(pose)
+        elif mode == "clothoid":
+            self._refresh_clothoid(pose)
+        else:
+            self._refresh_astar(pose)
+
+    def _refresh_astar(self, pose) -> None:
+        off_path = _distance_to_path(self.path_xy, pose.x, pose.y) > 0.8
+        stale = self.time - self._astar_time > 0.8 or self._planned_goal != self.goal or len(self.path_xy) < 2
+        if off_path or stale:
+            self.cell_path = astar(self.grid, self._vehicle_cell(), self.goal)
+            self.path_xy = path_world(self.grid, self.cell_path)
+            self.path_speed = None
+            if len(self.path_xy) == 0:
+                self.path_xy = np.array([[pose.x, pose.y]], dtype=float)
+            else:
+                self.path_xy[0] = (pose.x, pose.y)
+            self._astar_time = self.time
+            self._planned_goal = self.goal
+        else:
+            self.path_xy = _trim_path(self.path_xy, pose.x, pose.y)
+
+    def _refresh_racecar(self, pose) -> None:
+        off_path = _distance_to_path(self.path_xy, pose.x, pose.y) > 0.8
+        goal_changed = self._planned_goal != self.goal
+        missing = len(self.path_xy) < 2
+        stale = goal_changed or missing
+        if not missing and not goal_changed and self.time - self._astar_time < REPLAN_GAP_S:
+            off_path = False
+            stale = False
+        if off_path or stale:
+            self.cell_path = astar(self.grid, self._vehicle_cell(), self.goal)
+            guess = path_world(self.grid, self.cell_path)
+            self.path_xy = race_car_path(
+                self.grid,
+                guess,
+                np.array([pose.x, pose.y], dtype=float),
+                np.asarray(self.grid.world(*self.goal), dtype=float),
+                float(pose.v),
+            )
+            self.path_speed = None
+            if len(self.path_xy) < 2:
+                self.path_xy = np.array([[pose.x, pose.y], list(self.grid.world(*self.goal))], dtype=float)
+            self._astar_time = self.time
+            self._planned_goal = self.goal
+        else:
+            self.path_xy = _trim_path(self.path_xy, pose.x, pose.y)
+
+    def _refresh_hybrid(self, pose) -> None:
+        off_path = _distance_to_path(self.path_xy, pose.x, pose.y) > 0.8
+        stale = self.time - self._astar_time > 2.0 or self._planned_goal != self.goal or len(self.path_xy) < 2
+        if off_path or stale:
+            self.cell_path = []
+            fresh = hybrid_astar(self.grid, pose, self.goal)
+            goal_xy = self.grid.world(*self.goal)
+            dist_goal = float(np.hypot(pose.x - goal_xy[0], pose.y - goal_xy[1]))
+            fresh_len = _path_length(fresh)
+            old_len = _path_length(self.path_xy)
+            looping = dist_goal < 3.0 and fresh_len > max(2.4, dist_goal * 2.1) and old_len + 0.4 < fresh_len
+            if looping and len(self.path_xy) >= 2 and _distance_to_path(self.path_xy, pose.x, pose.y) < 1.0:
+                self.path_xy = _trim_path(self.path_xy, pose.x, pose.y)
+            else:
+                self.path_xy = fresh
+            self.path_speed = None
+            if len(self.path_xy) == 0:
+                self.path_xy = np.array([[pose.x, pose.y]], dtype=float)
+            else:
+                self.path_xy[0] = (pose.x, pose.y)
+            self._astar_time = self.time
+            self._planned_goal = self.goal
+        else:
+            self.path_xy = _trim_path(self.path_xy, pose.x, pose.y)
+
+    def _refresh_kino(self, pose) -> None:
+        """Kinodynamic polyline from the belief pose. Grid A* is only the fallback."""
+        goal_xy = self.grid.world(*self.goal)
+        missing = len(self.path_xy) < 2
+        goal_moved = self._planned_goal != self.goal
+        end_ok = False
+        if not missing:
+            end_ok = float(np.hypot(self.path_xy[-1, 0] - goal_xy[0], self.path_xy[-1, 1] - goal_xy[1])) < 0.35
+        # Drifting off a path that already ends at the goal used to request a new
+        # search. On map 2 that search returned a 116-point shot and the arrival
+        # went from 14.1 s to 17.8 s, and the warm stitch before it went to 48.7 s.
+        due = goal_moved or missing or not end_ok
+        if due and self.time < self._kino_retry and not goal_moved and not missing:
+            due = False
+        if due:
+            started = time.perf_counter()
+            result = kinodynamic_path(self.grid, pose, self.goal)
+            wall = time.perf_counter() - started
+            if result is not None and len(result.poly) >= 2:
+                self.path_xy = np.asarray(result.poly, dtype=float)
+                self.path_speed = np.asarray(result.speed, dtype=float)
+                self.path_xy[0, 0] = float(pose.x)
+                self.path_xy[0, 1] = float(pose.y)
+                # #region agent log
+                try:
+                    _end = self.path_xy[-1]
+                    _gap = float(np.hypot(_end[0] - goal_xy[0], _end[1] - goal_xy[1]))
+                    with open("/opt/leo/.cursor/debug-d99f02.log", "a", encoding="utf-8") as _dbg:
+                        _dbg.write(
+                            f'{{"sessionId":"d99f02","hypothesisId":"H1","location":"sim.py:_refresh_kino",'
+                            f'"message":"kino path","data":{{"t":{self.time:.3f},"exp":{int(result.expansions)},'
+                            f'"pts":{len(self.path_xy)},"cost":{float(result.time_s):.3f},"end_gap":{_gap:.3f},'
+                            f'"wall_ms":{wall * 1000:.1f}}},"timestamp":{int(time.time() * 1000)}}}\n'
+                        )
+                except Exception:
+                    pass
+                # #endregion
+                self.kino_stats = {
+                    "expansions": int(result.expansions),
+                    "time_s": float(result.time_s),
+                    "corridor_m": float(result.corridor_m),
+                    "wall_s": float(wall),
+                }
+                self._kino_retry = -1.0
+                print(
+                    f"kino {self.map_name} t={self.time:.2f} exp={result.expansions} "
+                    f"cost={result.time_s:.2f}s wall={wall:.2f}s pts={len(self.path_xy)}",
+                    flush=True,
+                )
+            else:
+                self._kino_retry = self.time + 1.5
+                print(f"kino {self.map_name} t={self.time:.2f} no path wall={wall:.2f}s", flush=True)
+                if missing:
+                    self.cell_path = astar(self.grid, self._vehicle_cell(), self.goal)
+                    self.path_xy = path_world(self.grid, self.cell_path)
+                    self.path_speed = None
+                    if len(self.path_xy) == 0:
+                        self.path_xy = np.array([[pose.x, pose.y]], dtype=float)
+                    else:
+                        self.path_xy[0] = (pose.x, pose.y)
+            self.cell_path = []
+            self._astar_time = self.time
+            self._planned_goal = self.goal
+        else:
+            self.path_xy, self.path_speed = _trim_path_speed(self.path_xy, self.path_speed, pose.x, pose.y)
+
+    def _refresh_clothoid(self, pose) -> None:
+        off_path = _distance_to_path(self.path_xy, pose.x, pose.y) > 0.8
+        stale = self._planned_goal != self.goal or len(self.path_xy) < 2
+        drifted = off_path and self.time - self._astar_time > 1.0
+        if stale or drifted:
+            goal_xy = self.grid.world(*self.goal)
+            path = clothoid_path(self.grid, float(pose.x), float(pose.y), float(pose.yaw), goal_xy)
+            if len(path) >= 2:
+                self.path_xy = path
+            else:
+                self.path_xy = np.array(
+                    [[pose.x, pose.y], [pose.x + 0.05 * np.cos(pose.yaw), pose.y + 0.05 * np.sin(pose.yaw)]],
+                    dtype=float,
+                )
+            self.path_speed = None
+            self.cell_path = []
+            self._astar_time = self.time
+            self._planned_goal = self.goal
+        else:
+            self.path_xy = _trim_path(self.path_xy, pose.x, pose.y)
+
     def _reference_now(self) -> tuple[dict | None, np.ndarray | None]:
         if len(self.return_curve) < 2 or not self.gains:
             return None, None
@@ -534,6 +729,10 @@ class Simulation:
                 "resolution": self.grid.resolution,
                 "message": self.message,
                 "planner": self.planner,
+                "global_mode": self.global_mode,
+                "global_method": self.global_mode,
+                "global_modes": list(GLOBAL_MODES),
+                "global_methods": list(GLOBAL_MODES),
                 "horizon": self._plan_horizon(),
                 "true": pose(self.true),
                 "odom_mode": self.odom_mode,
@@ -586,6 +785,12 @@ def _goal_inside_body(pose, goal_xy: tuple[float, float]) -> bool:
     return rear <= along <= front and abs(cross) <= BODY_WIDTH_M / 2
 
 
+def _path_length(poly: np.ndarray) -> float:
+    if len(poly) < 2:
+        return 1e9
+    return float(np.linalg.norm(np.diff(np.asarray(poly, dtype=float), axis=0), axis=1).sum())
+
+
 def _distance_to_path(poly: np.ndarray, x: float, y: float) -> float:
     if len(poly) == 0:
         return 1e6
@@ -594,12 +799,19 @@ def _distance_to_path(poly: np.ndarray, x: float, y: float) -> float:
 
 
 def _trim_path(poly: np.ndarray, x: float, y: float) -> np.ndarray:
+    trimmed, _speed = _trim_path_speed(poly, None, x, y)
+    return trimmed
+
+
+def _trim_path_speed(poly: np.ndarray, speed, x: float, y: float):
     if len(poly) < 3:
-        return poly
+        return poly, speed
     delta = poly - np.array([x, y])
     index = int(np.argmin(np.einsum("ij,ij->i", delta, delta)))
     index = max(0, index - 1)
-    return poly[index:]
+    if speed is None or len(speed) != len(poly):
+        return poly[index:], None
+    return poly[index:], np.asarray(speed)[index:]
 
 
 def _thin(points: np.ndarray, limit: int) -> list[list[float]]:

@@ -76,13 +76,20 @@
       <button id="reset" type="button">Новый заезд</button>
     </div>
     <div class="row">
+      <select id="global-mode" title="Глобальная траектория">
+        <option value="astar">A*</option>
+        <option value="racecar">Race car</option>
+        <option value="hybrid_astar">Hybrid A*</option>
+        <option value="kinodynamic">Кинодинамический A*</option>
+        <option value="clothoid">Clothoid CC</option>
+      </select>
       <select id="odom-mode" title="Поза для планировщика и LQR">
         <option value="estimate">Оценка</option>
         <option value="real">Реальная одометрия</option>
       </select>
     </div>
     <div class="legend">
-      <span><i class="swatch" style="background:var(--astar)"></i>A*</span>
+      <span><i class="swatch" style="background:var(--astar)"></i><span id="path-name">A*</span></span>
       <span><i class="swatch" style="background:var(--mppi)"></i><span id="plan-name">MPPI</span></span>
       <span><i class="swatch" style="background:var(--ret)"></i>возврат</span>
       <span><i class="swatch" style="background:var(--true);height:8px"></i>истина</span>
@@ -297,11 +304,22 @@
         if (state.planner && planner.value !== state.planner) planner.value = state.planner;
         const planLabels = { mppi: "MPPI", mpc: "MPC", icem: "iCEM", dial: "DIAL-MPC", inverse: "Inverse", cpp: "C++ shooter" };
         document.getElementById("plan-name").textContent = planLabels[state.planner] || state.planner;
+        const globalMode = document.getElementById("global-mode");
+        const selectedGlobal = state.global_mode || state.global_method;
+        if (selectedGlobal && globalMode.value !== selectedGlobal) globalMode.value = selectedGlobal;
+        const pathLabels = {
+          astar: "A*",
+          racecar: "Race car",
+          hybrid_astar: "Hybrid A*",
+          kinodynamic: "Кинодинамический A*",
+          clothoid: "Clothoid CC"
+        };
+        document.getElementById("path-name").textContent = pathLabels[selectedGlobal] || selectedGlobal || "A*";
         const odomMode = document.getElementById("odom-mode");
         if (state.odom_mode && odomMode.value !== state.odom_mode) odomMode.value = state.odom_mode;
         const m = state.mrac;
         document.getElementById("stats").innerHTML =
-          `t = <b>${state.t.toFixed(2)}</b> с, горизонт ${Number(state.horizon ?? 0).toFixed(1)} с<br>` +
+          `t = <b>${state.t.toFixed(2)}</b> с, глобально <b>${state.global_mode || state.global_method || "astar"}</b>, горизонт ${Number(state.horizon ?? 0).toFixed(1)} с<br>` +
           `v истина / замер / эталон = <b>${state.true.v.toFixed(2)}</b> / ${m.v.y.toFixed(2)} / ${m.v.ym.toFixed(2)} м/с<br>` +
           `δ истина / замер / эталон = <b>${state.true.delta.toFixed(3)}</b> / ${m.d.y.toFixed(3)} / ${m.d.ym.toFixed(3)} рад<br>` +
           `команда v, δ = ${m.v.g.toFixed(2)} м/с, ${m.d.g.toFixed(3)} рад<br>` +
@@ -348,6 +366,14 @@
 
     document.getElementById("planner").addEventListener("change", (event) => {
       fetch("/api/planner", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: event.target.value })
+      });
+    });
+
+    document.getElementById("global-mode").addEventListener("change", (event) => {
+      fetch("/api/global", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: event.target.value })

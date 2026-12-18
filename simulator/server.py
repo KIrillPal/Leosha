@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from simulator.config import HOST, PHYSICS_DT, PORT
-from simulator.sim import Simulation
+from simulator.sim import GLOBAL_MODES, Simulation
 
 STATIC = Path(__file__).resolve().parent / "static" / "index.html"
 
@@ -128,6 +128,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, b"bad planner", "text/plain; charset=utf-8")
                 return
             APP.sim.set_planner(mode)
+            self._send(200, b"{}", "application/json")
+            return
+        if parsed.path == "/api/global":
+            mode = body.get("mode")
+            if mode not in GLOBAL_MODES:
+                self._send(400, b"bad global", "text/plain; charset=utf-8")
+                return
+            APP.sim.set_global_mode(mode)
             self._send(200, b"{}", "application/json")
             return
         self._send(404, b"not found", "text/plain; charset=utf-8")
