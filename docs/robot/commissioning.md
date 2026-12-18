@@ -1,16 +1,16 @@
-# Проверка сборки и калибровка
+# Commissioning and calibration
 
-[К оглавлению](README.md) · [Интерфейсы](ros2.md) · [Статус драйверов](support.md)
+[Contents](README.md) · [ROS 2 interfaces](ros2.md) · [Driver support](support.md)
 
-## 1. До включения
+## 1. Before power-up
 
-- Снять тяговое питание, поставить шасси на опоры. Проверить, что диск свободно проходит через оптопару и распорку, а провода не попадают в шестерни и подвеску. Проверить ручной ход рулевых тяг без нагрузки на редуктор.
-- Проверить ориентацию шлейфа камеры на обоих концах. Освободить провода у винта перед Raspberry Pi. Оставить петлю движения головы. Осмотреть панельный USB-C и его гайки.
-- Прозвонить землю, VCC, V+, выводы ESC и пятижильного руля. Сверить питание вычислителя и сервоприводов отдельно. До проверки драйвера руля и нейтрали ESC ограничиться симулятором и неподвижным стендом. Клиент инициализирует выходы уже при открытии платы.
+- Disconnect traction power and put the chassis on stands. Confirm the encoder disk clears the optical fork and brace, and that wiring clears the gears and suspension. Move the steering linkage by hand without loading the gearbox.
+- Check camera flex orientation at both ends. Clear the wires near the bolt in front of the Pi. Leave slack for head movement. Inspect the panel USB-C mount and nuts.
+- Trace ground, VCC, V+, ESC leads, and all five steering wires. Verify computer and servo power separately. Use the simulator and a stationary bench until the steering driver and ESC neutral are verified. The client initializes outputs when it opens the PWM board.
 
-## 2. Сначала симулятор
+## 2. Run the simulator
 
-Установку и сборку см. в [README](../../README.md). На сервере из корня проекта после colcon build:
+Follow the project build instructions. From the repository root on the server after colcon build, run the commands below. [Project setup](../../README.md)
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -19,7 +19,7 @@ export LEO_CONFIG="$PWD/config/robot.yaml"
 ros2 launch leo_server leo.launch.py sim:=room
 ```
 
-Команда использует профиль репозитория только для воспроизведения программной схемы. Не подключать физический клиент одновременно с симулятором. В другом терминале с тем же ROS-окружением:
+This uses the repository profile to reproduce the software layout. Keep the physical client disconnected while simulating. In a separate terminal with the same ROS environment:
 
 ```bash
 ros2 node list
@@ -35,33 +35,33 @@ ros2 run tf2_ros tf2_echo head_base camera
 ros2 run tf2_ros tf2_echo odom base_link
 ```
 
-Команды hz и tf2_echo работают непрерывно, останавливать по одной через Ctrl+C. В режиме teleop_slam дополнительно проверить `ros2 run tf2_ros tf2_echo map odom` и `ros2 topic info /map -v`. В RViz выбрать map для карты или odom для локальной проверки без SLAM. Появление темы /imu без сообщений ожидаемо.
+The hz and tf2_echo commands run continuously. Stop each with Ctrl+C. In teleop_slam also check `ros2 run tf2_ros tf2_echo map odom` and `ros2 topic info /map -v`. Set the RViz fixed frame to map when mapping, or odom for local checks outside SLAM. The /imu topic may appear with no messages.
 
-## 3. Реальный стенд
+## 3. Check the physical robot
 
-1. На Pi составить список USB по `lsusb` и `ls -l /dev/serial/by-id/`, если каталог существует. Проверить доступность камеры через `rpicam-hello --list-cameras`, если утилита установлена. Записать модель сенсора и фактическую шину. Убедиться, что SDK выбирает порт лидара, когда подключена IMU.
-2. Подготовить отдельный, проверенный профиль в каталоге config проекта. Launch определяет корень исходников по родительскому каталогу config. На сервере указать его абсолютный путь в LEO_CONFIG и запустить `ros2 launch leo_server leo.launch.py` без sim. На Pi в подготовленном окружении запустить `python -m leo_client --server SERVER_HOST`, заменив SERVER_HOST на адрес сервера. Проверить обратный сетевой маршрут и свежесть телеметрии.
-3. При отключённой тяге поставить плоский объект прямо перед лидаром. Минимум на центральном направлении должен соответствовать углу 0, слева угол положителен. Для сетки 360 лучей от −π вперёд соответствует индексу 180. Проверить, что поправка не введена одновременно в драйвере и yaw статического TF.
-4. На малых перемещениях головы проверить знаки pan и tilt, механические упоры, натяжение жгутов и смещение объектива относительно неподвижной мишени. Замерить ориентацию IMU по маркировке платы и известным наклонам после появления драйвера.
-5. С вывешенными колёсами проверить нейтраль и отключение тяги при потере связи. Отдельно проверить потерю источника команд при живом мосте. Не переходить к езде до подтверждения остановки и работоспособности руля.
-6. Под нагрузкой измерить базу, колею и путь за несколько оборотов колеса. Зафиксировать число отсчётов диска на таком же пути. Пройти прямую известной длины и дуги в обе стороны на малой скорости. Сравнить /odom и карту с разметкой пола. Изменять по одному параметру.
+1. On the Pi, use `lsusb` and `ls -l /dev/serial/by-id/` if the directory exists. Use `rpicam-hello --list-cameras` if installed. Record the camera sensor and interface. Check that the lidar SDK selects the right serial device with the IMU connected.
+2. Prepare a verified profile in the project's config directory. Launch resolves the source root from that directory's parent. On the server, set LEO_CONFIG to the profile's absolute path and run `ros2 launch leo_server leo.launch.py`. On the Pi, run `python -m leo_client --server SERVER_HOST` in the prepared environment, using the server address. Check the return route and telemetry freshness.
+3. With traction disconnected, place a flat target straight ahead. The front return should read near angle zero, with positive angles to the left. For 360 rays starting at −π, index 180 points forward. Verify the total yaw offset across the driver and static TF.
+4. Move the head in small steps and check pan and tilt signs, physical stops, cable slack, and lens shift relative to a fixed target. Record IMU orientation from the board marking and verify it against known tilts once the driver is available.
+5. With wheels raised, check the ESC neutral and traction cutoff after link loss. Test loss of the command source while the bridge is still running. Confirm the stop behavior and steering before a driving trial.
+6. Measure loaded wheelbase and track, then roll several wheel revolutions over a measured distance. Record disk counts over that distance when available. Run a marked straight segment and curves both ways at low speed. Compare /odom and the map to the floor markings. Change one parameter at a time.
 
-Для разбора сохранить данные на сервере:
+Record data on the server:
 
 ```bash
 ros2 bag record /tf /tf_static /scan /odom /cmd/drive /robot/applied \
   /cmd/head /joint_states /robot/status /camera/image/compressed
 ```
 
-Добавить /imu после появления реальных измерений. Для сравнения прогонов сохранять ревизию кода, используемый профиль, нагрузку, состояние шин, сцену теста и направление движения.
+Add /imu once it provides readings. Record the code revision, profile, load, tire condition, test layout, and direction for each trial.
 
-## Журнал обязательных замеров
+## Measurement log
 
-| Величина | Способ | Куда относится |
+| Quantity | Method | Used for |
 |---|---|---|
-| База и высота задней оси | Оба борта на ровном полу в рабочей комплектации | Кинематика и начало B |
-| Лазер, высота луча и yaw | Ось ротора, горизонтальная мишень, стена впереди | base_link → laser |
-| Положение камеры | Фиксированная мишень при нескольких углах, калибровка объектива | Смещения pan / tilt, оптический TF, CameraInfo |
-| Положение IMU | Ориентация при монтаже, покой и контролируемый поворот | Будущий imu_link, знак и дрейф gyro_z |
-| АЦП руля | Центр, промежуточные точки и безопасные края с обеих сторон | Перевод сигнала в угол, защита по выходу за диапазон |
-| События на метр | Прокатка, выбранные фронты, повтор в обратную сторону | Будущий источник скорости |
+| Wheelbase and rear axle height | Both sides on level ground at operating weight | Kinematics and origin B |
+| Laser alignment, beam height, yaw | Rotor axis, horizontal target, and a wall ahead | base_link → laser |
+| Camera position | Fixed target at multiple pan/tilt angles and lens calibration | Pan and tilt offsets, optical TF, CameraInfo |
+| IMU orientation | Mounting orientation, stationary readings, and controlled rotations | Future imu_link, gyro_z sign and bias |
+| Steering ADC | Center, intermediate points, and safe endpoints on both sides | ADC-to-angle conversion and out-of-range handling |
+| Events per meter | Roll a measured distance, record the selected edges, repeat in reverse | Future measured speed |

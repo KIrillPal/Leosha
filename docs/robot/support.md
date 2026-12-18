@@ -1,41 +1,41 @@
-# Что уже работает на уровне кода
+# Software support
 
-[К оглавлению](README.md) · [Интерфейсы ROS 2](ros2.md)
+[Contents](README.md) · [ROS 2 interfaces](ros2.md)
 
-Срез ветки `slam` на `8c28ec0`. «Есть» означает наличие исполняемой реализации в репозитории. Работа с конкретным экземпляром оборудования требует проверки. «Частично» означает, что есть одна сторона интерфейса или другой тип привода. Для пассивных деталей отдельный драйвер не требуется.
+This inventory covers branch `slam` at revision `8c28ec0`. Driver availability describes the implementation in the repository. Verify operation on the physical assembly separately.
 
-## Бортовое оборудование
+## Onboard hardware
 
-| Модуль | Статус | Реализация и граница поддержки |
+| Module | Status | Implementation and limits |
 |---|---|---|
-| Raspberry Pi 5 | Есть | [Сессия](../../src/client/leo_client/session.py), [сеть](../../src/client/leo_client/link.py), [контроль потери команд](../../src/client/leo_client/watchdog.py). Отдельный ROS-граф на Pi не требуется |
-| YDLIDAR и USB-переходник | Есть | [SDK и поток чтения](../../src/client/leo_client/hardware/lidar.py), [угловая сетка](../../src/client/leo_client/hardware/scan_grid.py). Проверить вариант сканера, режим SDK, порт, поворот и отражение |
-| Камера на голове | Частично | [Picamera2 и JPEG](../../src/client/leo_client/hardware/camera.py). В YAML указан профиль imx290, в CAD OV5640. Поддержка установленной матрицы и окружения Picamera2 требует проверки. Нет публикации CameraInfo и калибровки объектива |
-| PCA9685 | Есть | [ServoKit](../../src/client/leo_client/hardware/servos.py) открывает общую плату, настраивает частоту и диапазоны длительности импульсов. Статус записи не подтверждает движение |
-| QuicRun 1060 → 550 | Есть, без обратной связи | [Калибровка](../../src/client/leo_client/calibration.py) переводит м/с в throttle, ServoKit выдаёт PWM. Нет измерения оборотов, тока и подтверждения нейтрали ESC |
-| DS3225MG и MG995 B | Есть, без обратной связи | Поворот и наклон через два угловых канала, ограничение и парковка. Углы от последних заданий. Нет датчиков фактической позиции и полной модели осей в TF |
-| Пятижильный руль, ADS1115, TB6612 | **Нет для этой сборки** | Имеется выход `wheel_channel` как continuous_servo. Нет опроса потенциометра через АЦП, управления мостом, замкнутого регулятора и защиты по ошибке положения. Переназначение 15/16 на стороне владельца не реализует драйвер |
-| Yahboom YB-MRA02 | Частично | [Протокол](../../src/shared/leo_protocol/protocol.py) допускает gyro_z, мост умеет публиковать /imu. Клиент передаёт None. Нет чтения USB, преобразования осей и калибровки дрейфа |
-| Энкодер центрального вала | Нет | Нет счётчика импульсов, передачи отсчётов, знака и калибровки редукции. Заготовка источника ожидает левый и правый углы, на машине один диск |
-| EDUP | Системный уровень | Клиент использует IP-соединение ОС. Выбор USB-драйвера Wi-Fi и настройка сети вне приложения |
-| Geekworm, вентилятор, Xiaomi, HJ, выключатель, панельный USB-C | Питание и коммутация | Нет отдельного контроля PD, оборотов вентилятора, напряжения батарей или состояния выключателя в телеметрии |
-| Рама, редукторы, вал, дифференциалы, серводержатели, подвеска | Механика | Движение сведено к плоской модели. В ветке нет полной URDF-сборки с этими суставами |
+| Raspberry Pi 5 | Implemented | The Python client manages the session, network link, and command watchdog. The ROS graph runs on the server. [Session](../../src/client/leo_client/session.py) · [Network](../../src/client/leo_client/link.py) · [Watchdog](../../src/client/leo_client/watchdog.py) |
+| YDLIDAR and USB adapter | Implemented | SDK capture and angular resampling. Verify scanner variant, SDK mode, port, zero, and angle direction. [Driver](../../src/client/leo_client/hardware/lidar.py) · [Scan grid](../../src/client/leo_client/hardware/scan_grid.py) |
+| Head camera | Partial | Picamera2 capture and JPEG encoding. The old profile specifies imx290 and CAD shows OV5640. Verify the installed sensor and Picamera2 environment. CameraInfo publication and lens calibration remain outstanding. [Camera code](../../src/client/leo_client/hardware/camera.py) |
+| PCA9685 | Implemented | ServoKit configures a shared board frequency and pulse-width ranges. Device status reflects successful writes. [Servo driver](../../src/client/leo_client/hardware/servos.py) |
+| QuicRun 1060 → 550 | Open loop | Speed is converted to throttle and sent as PWM. RPM, current, and ESC neutral are unverified by telemetry. [Calibration](../../src/client/leo_client/calibration.py) |
+| DS3225MG and MG995 B | Open loop | Two position-command channels with limits and parking. Reported angles derive from the last commands. Position feedback and full head offsets in TF remain outstanding |
+| Five-wire steering, ADS1115, TB6612 | Missing for this assembly | `wheel_channel` drives a ServoKit continuous_servo PWM output. ADC acquisition, H-bridge control, closed-loop position, and position-error protection still need implementation. The custom pin 15/16 assignment is a separate configuration |
+| Yahboom YB-MRA02 | Partial | The protocol supports gyro_z and the bridge can publish /imu. The client sends None. USB acquisition, axis conversion, and bias calibration remain outstanding. [Protocol](../../src/shared/leo_protocol/protocol.py) |
+| Optical encoder on center shaft | Missing | Edge counting, telemetry, direction, and gearing calibration remain outstanding. The placeholder odometry input expects separate left and right wheel angles. The robot has one shaft disk |
+| EDUP | OS-managed | The client uses IP connectivity provided by the OS. USB Wi-Fi driver and network configuration are system responsibilities |
+| Geekworm, fan, Xiaomi, HJ, switch, panel USB-C | Power and switching | The application has no telemetry for PD, fan speed, battery voltage, or switch state |
+| Chassis, drivetrain, mounts, suspension | Mechanical | The code uses planar motion. A complete URDF with these joints remains outstanding |
 
-Дополнительные модели из библиотеки проекта — дисплей OLED 0,91″, поворотный энкодер Arduino, ИК-датчик YL-63, динамик 2831, запасные MG995/MG996R и DS-R003B. Для них не подтверждены места в текущем жгуте и отдельные драйверы в этой ветке. В голове используются круглые качалки DS-R003B. Поворотный энкодер из библиотеки и оптический диск на валу — два разных устройства.
+The CAD library also contains a 0.91″ OLED, an Arduino rotary encoder, a YL-63 IR sensor, a 2831 speaker, and spare MG995/MG996R and DS-R003B servos. Their placement in the operating harness and dedicated drivers are unverified on this branch. The head uses round DS-R003B horns. The library rotary encoder and the optical shaft disk are separate devices.
 
-## Сервер
+## Server
 
-| Подсистема | Что есть | Что остаётся |
+| Subsystem | Implemented | Remaining work |
 |---|---|---|
-| [Одометрия](../../src/server/leo_server/nodes/odometry/tracker.py) | Прогноз по скорости и рулю, сопоставление сканов и фильтр | [measure_imu, measure_encoder, measure_visual](../../src/server/leo_server/nodes/odometry/sources.py) возвращают None. Изменение флага YAML этого не исправит |
-| [Карта](../../src/server/leo_server/nodes/mode_manager/slam_process.py) | Управление процессом slam_toolbox для teleop_slam | Проверить TF и масштаб на известном участке. Построение карты само по себе не даёт навигацию к цели |
-| [Зрение](../../src/server/leo_server/nodes/vision/pipeline.py) | Обработка изображений, позы, трекинг, опциональные эмбеддинги лиц | Нужны внешние модели. Распознавание людей не даёт визуальную одометрию |
-| [Поведение](../../src/server/leo_server/nodes/mode_manager/modes.py) | pause, teleoperation, teleop_slam, staring, silly_following | autonomy_profile_1 хранит цель и выдаёт нулевое движение. В [узле](../../src/server/leo_server/nodes/mode_manager/node.py) yaw_rate инициализируется нулём, вход гироскопа не подключён |
-| [Управление](../../src/server/leo_server/nodes/web_ui/node.py) и [монитор](../../src/server/leo_server/nodes/monitor/node.py) | Ввод, режим, карта, изображение, граф, частоты, состояние связи | Статус модуля не измеряет механическую исправность. Контролировать возраст последнего ответа |
-| [Симулятор](../../src/client/leo_client/sim/hardware.py) | Общий протокол, виртуальное движение, скан и камера, эталонная поза | Проверяет программный маршрут. Не проверяет питание, реальный ход тяг, задержки USB и пределы приводов |
+| Odometry | Kinematic prediction, scan matching, and filtering | measure_imu, measure_encoder, and measure_visual return None. Their flags alone cannot produce measurements. [Tracker](../../src/server/leo_server/nodes/odometry/tracker.py) · [Sources](../../src/server/leo_server/nodes/odometry/sources.py) |
+| Mapping | Starts and stops slam_toolbox in teleop_slam | Verify TF and scale on a measured route. Goal navigation remains outstanding. [Process management](../../src/server/leo_server/nodes/mode_manager/slam_process.py) |
+| Vision | Image processing, pose detection, tracking, and optional face embeddings | External model files are required. Visual odometry is a separate missing feature. [Pipeline](../../src/server/leo_server/nodes/vision/pipeline.py) |
+| Modes | pause, teleoperation, teleop_slam, staring, silly_following | autonomy_profile_1 stores a target and outputs zero drive. The mode node initializes yaw_rate to zero and currently has no gyro input. [Modes](../../src/server/leo_server/nodes/mode_manager/modes.py) · [Node](../../src/server/leo_server/nodes/mode_manager/node.py) |
+| Web UI and monitor | Input, mode, map, preview, node graph, rates, and connection status | Check the age of the last response. Mechanical operation requires bench verification. [Web UI](../../src/server/leo_server/nodes/web_ui/node.py) · [Monitor](../../src/server/leo_server/nodes/monitor/node.py) |
+| Simulator | Shared protocol, virtual motion, scan, camera, and ground-truth pose | Physical power, linkage travel, USB latency, and actuator limits require hardware tests. [Simulator](../../src/client/leo_client/sim/hardware.py) |
 
-## Что реализовать в первую очередь
+## Integration priorities
 
-1. **Руль.** Определить электрическую схему, диапазон АЦП и механические ограничители. Сделать отдельный драйвер с запретом тяги при потере обратной связи. Проверить возврат в центр и блокировку на обрыве датчика.
-2. **Измерения.** Добавить независимые отметки времени IMU и счётчика диска, диагностику устаревания, дисперсии и тесты потери пакетов. Разделить заданную скорость и измеренную.
-3. **Привязка датчиков.** Измерить высоту лазера, перемещения осей головы и параметры камеры. Сверить карту при прямом движении и при развороте. Затем включать новые источники по одному.
+1. **Steering.** Confirm the wiring, ADC span, and stops. Implement a dedicated driver that inhibits traction on feedback loss. Verify centering and behavior when the sensor disconnects.
+2. **Measurements.** Add separate IMU and encoder timestamps, stale-data detection, variances, and packet-loss tests. Track commanded and measured speeds independently.
+3. **Sensor frames.** Measure laser height, head-axis offsets, and camera intrinsics. Check a straight run and a turn, then enable new odometry sources individually.

@@ -1,27 +1,27 @@
-# Геометрия и кинематика
+# Geometry and kinematics
 
-[К оглавлению](README.md) · [Дерево TF в коде](ros2.md)
+[Contents](README.md) · [TF in the running code](ros2.md)
 
-## Размеры ходовой части
+## Chassis dimensions
 
-| Параметр | Замер | Что использовать |
+| Parameter | Physical measurement | Use |
 |---|---|---|
-| Межосевое расстояние | 187,5 мм под весом, 189,0 мм на вывешенных колёсах, одинаково по бортам | Начальное значение для кинематики 0,1875 м. Повторить с полной нагрузкой |
-| Колея спереди | 185 и 177 мм между серединами протекторов на передних и задних точках | Среднее 181 мм при прямом руле |
-| Колея сзади | 173 и 182 мм тем же методом | Среднее 177,5 мм. Уточнить по ступицам |
-| Шина | Ø73,1 мм свободная, 71,1 мм под нагрузкой | Пройденное за оборот расстояние измерить прокаткой |
-| Установка передних колёс | Расхождение 1,5° на колесо, развал около 0° | Угол измерен отдельно. По крайним точкам протектора получается другое значение, проверить на стенде |
-| Центр колеса | 10 мм над низом средней плоскости шасси под нагрузкой | Высота подвески меняется с массой |
-| Алюминий | Толщина 1,9 мм, средняя длина 175 мм, концы по 29 мм под 6,5° | Боковой загиб начинается в 35,45 мм от оси, полоса 9,26 мм под 17,5° |
-| Борта | Снаружи 97,7 мм, стенка 1,5 мм | Высота 11,55 мм, после переднего поворота 7,7 мм |
+| Wheelbase | 187.5 mm under the robot's own weight, 189.0 mm with wheels hanging, equal on both sides | Start with 0.1875 m for kinematics. Recheck at operating weight |
+| Front track | 185 mm at the front of the tread centerlines and 177 mm at the rear | Mean of 181 mm with steering straight |
+| Rear track | 173 mm at the front of the tread centerlines and 182 mm at the rear | Mean of 177.5 mm. Check at the hubs |
+| Tire diameter | 73.1 mm unloaded, 71.1 mm loaded | Measure rolling circumference over several turns |
+| Front alignment | 1.5° toe-out per wheel, roughly 0° camber | Measured independently. The tread-end readings imply a different angle. Recheck on the bench |
+| Wheel center height | 10 mm above the underside of the flat central chassis under load | Ride height varies with mass |
+| Aluminum plate | 1.9 mm thick, 175 mm center section, 29 mm ends at 6.5° | The side bend starts 35.45 mm from the centerline and runs 9.26 mm along the surface at 17.5° |
+| Sidewalls | 97.7 mm outside width, 1.5 mm wall thickness | Height 11.55 mm, dropping to 7.7 mm after the front bend |
 
-В CAD центры передних шин находятся на X = −5,762 мм, задних на X = 182 мм. База 187,762 мм, колея 182 и 190 мм, высота центров 7 мм. Особенно заметно расхождение задней колеи с замером на 12,5 мм. Для модели движения приоритет у замеров. Координаты ниже сохранены в единой геометрии CAD.
+In CAD the front tire centers are at X = −5.762 mm and the rear centers at X = 182 mm. This gives a 187.762 mm wheelbase, 182 mm front track, 190 mm rear track, and a wheel-center height of 7 mm. The rear track differs from the physical estimate by 12.5 mm. Use physical measurements for vehicle motion. The reference points below all use the same CAD geometry.
 
-## Откуда отсчитывать координаты
+## Coordinate convention
 
-В Blender нос направлен вдоль −X, левый борт вдоль −Y, верх вдоль +Z. Z = 0 на нижней плоскости алюминия. Для описания принимаем **начало B в середине задней оси на высоте ступиц**. Это явное соглашение для велосипедной модели. Физическая точка начала `base_link` требует согласования при калибровке.
+In Blender, −X points forward, −Y points left, and +Z points up. Z = 0 lies on the underside of the aluminum plate. This guide puts **the origin B at the rear axle midpoint at hub height**, as used for the bicycle model. Confirm the physical origin of `base_link` during calibration.
 
-В B оси направлены вперёд, влево, вверх. Для точки сцены в миллиметрах получаем метры:
+B uses forward, left, and up. Convert points from Blender millimeters to meters with
 
 ```text
 x_B = (182 − X_CAD) / 1000
@@ -29,46 +29,46 @@ y_B =      −Y_CAD  / 1000
 z_B = (Z_CAD − 7)  / 1000
 ```
 
-Для векторов применяется только поворот на π вокруг Z. Если начало переносится на пол под задней осью, к высотам B добавляется измеренная высота оси над полом. Высоту под нагрузкой нельзя надёжно восстановить из одного диаметра шины.
+For directions, apply only a rotation of π about Z. For an origin on the floor beneath the rear axle, add the measured axle height above the floor to the B heights. Measure loaded axle height directly.
 
-## Опорные точки v121
+## CAD v121 reference points
 
-Измерены по центрам габаритов объектов в мировых координатах Blender. Для оси наклона взята точка на продольной плоскости симметрии между соосными опорами. Каждая строка задаёт положение при прямом руле и нейтральной голове. Координаты округлены, точность CAD не равна точности монтажа.
+The table uses world-space bounds centers, with steering straight and the head in its neutral pose. The tilt axis is represented at the vehicle center plane between its coaxial supports. Values are rounded and reflect the CAD assembly.
 
-| Точка | Blender XYZ, мм | B вперёд / влево / вверх, м |
+| Reference point | Blender XYZ, mm | B forward / left / up, m |
 |---|---|---|
-| Передние колёса, левое / правое | −5,76 / ∓91 / 7 | 0,18776 / ±0,091 / 0 |
-| Задние колёса, левое / правое | 182 / ∓95 / 7 | 0 / ±0,095 / 0 |
-| YDLIDAR, центр габарита | 18,40 / 0 / 74,35 | 0,16360 / 0 / 0,06735 |
-| Yahboom, центр платы | 45,34 / −16,94 / 7,85 | 0,13666 / 0,01694 / 0,00085 |
-| Диск энкодера, ось вала | 23,09 / 0 / 18,98 | 0,15891 / 0 / 0,01198 |
-| Оптопара, центр вилки по габариту | 23,09 / 0 / 9,45 | 0,15891 / 0 / 0,00245 |
-| Мотор 550, середина банки | 107,40 / 24,80 / 19,78 | 0,07460 / −0,02480 / 0,01278 |
-| Руль, винт оси качалки | 61,63 / 35,84 / 8,55 | 0,12037 / −0,03584 / 0,00155 |
-| Руль, шарик сервосейвера | 22,05 / 33,19 / 16 | 0,15995 / −0,03319 / 0,00900 |
-| DS3225MG, центр круглой качалки pan | 91,75 / 0 / 106,05 | 0,09025 / 0 / 0,09905 |
-| MG995 B, ось tilt | 111,75 / 0 / 121,85 | 0,07025 / 0 / 0,11485 |
-| OV5640, передняя линза | 39,82 / −0,84 / 125,64 | 0,14218 / 0,00084 / 0,11864 |
+| Front wheels, left / right | −5.76 / ∓91 / 7 | 0.18776 / ±0.091 / 0 |
+| Rear wheels, left / right | 182 / ∓95 / 7 | 0 / ±0.095 / 0 |
+| YDLIDAR housing center | 18.40 / 0 / 74.35 | 0.16360 / 0 / 0.06735 |
+| Yahboom PCB center | 45.34 / −16.94 / 7.85 | 0.13666 / 0.01694 / 0.00085 |
+| Encoder disk on shaft axis | 23.09 / 0 / 18.98 | 0.15891 / 0 / 0.01198 |
+| Optical fork housing center | 23.09 / 0 / 9.45 | 0.15891 / 0 / 0.00245 |
+| 550 motor can midpoint | 107.40 / 24.80 / 19.78 | 0.07460 / −0.02480 / 0.01278 |
+| Steering horn pivot screw | 61.63 / 35.84 / 8.55 | 0.12037 / −0.03584 / 0.00155 |
+| Steering servo saver ball | 22.05 / 33.19 / 16 | 0.15995 / −0.03319 / 0.00900 |
+| DS3225MG pan horn center | 91.75 / 0 / 106.05 | 0.09025 / 0 / 0.09905 |
+| MG995 B tilt axis | 111.75 / 0 / 121.85 | 0.07025 / 0 / 0.11485 |
+| OV5640 front lens | 39.82 / −0.84 / 125.64 | 0.14218 / 0.00084 / 0.11864 |
 
-Ключевые объекты для повторного измерения — `F_tire`, `R_tire` и их копии, `YDLIDAR_T_MINI_SUPPLIED_UNSCALED`, `YAHBOOM_YB_MRA02_V1p0_PCB_31p1x24p6x1p6`, `ENCODER_DISC_D22_100_LINES_T0p3_BORE5`, `ENCODER_U_SENSOR`, `horn screw`, `R_SERVO_INPUT_BALL_NO_SERVO`, обе `DS_R003B_HORN_2-arm_round_arm_round` и `OV5640_SEMITRANSPARENT_FRONT_LENS`. При повторном экспорте преобразовать углы bound_box через matrix_world, локальный origin может быть смещён.
+For repeat measurements, use `F_tire`, `R_tire` and their copies, `YDLIDAR_T_MINI_SUPPLIED_UNSCALED`, `YAHBOOM_YB_MRA02_V1p0_PCB_31p1x24p6x1p6`, `ENCODER_DISC_D22_100_LINES_T0p3_BORE5`, `ENCODER_U_SENSOR`, `horn screw`, `R_SERVO_INPUT_BALL_NO_SERVO`, both `DS_R003B_HORN_2-arm_round_arm_round` objects, and `OV5640_SEMITRANSPARENT_FRONT_LENS`. Transform the `bound_box` corners using `matrix_world`. The local object origin may be offset.
 
-## Как перенести оси в TF
+## Head transforms
 
-Для геометрической модели головы в нуле с параллельными осями координат:
+With parallel reference axes at the neutral pose:
 
 ```text
-B → pan                      (+0.09025, 0, +0.09905) м
-pan → tilt                   (−0.02000, 0, +0.01580) м
-tilt → передняя линза        (+0.07193, +0.00084, +0.00379) м
+B → pan                      (+0.09025, 0, +0.09905) m
+pan → tilt                   (−0.02000, 0, +0.01580) m
+tilt → front lens            (+0.07193, +0.00084, +0.00379) m
 p = p_pan + Rz(pan) · (d_pan_tilt + Ry(tilt) · d_tilt_lens)
 ```
 
-Ось pan вертикальна, ось tilt поперечна. При положительном повороте вокруг +Y направление +X опускается. Сверить знак с движением камеры. Ось выходного вала руля поперечна, мотор и центральный вал продольны. У камеры определить оптический центр и добавить `camera_optical_frame` с Z вперёд, X вправо и Y вниз. Для лидара измерить высоту **плоскости сканирования**, для IMU — ориентацию осей кристалла. Табличные центры корпусов не заменяют эти измерения.
+Pan rotates about the vertical axis and tilt about the transverse axis. Positive rotation about +Y pitches +X downward. Verify the sign on the assembly. The steering output shaft is transverse. The motor and center shaft are longitudinal. Locate the camera's optical center and add `camera_optical_frame` with Z forward, X right, and Y down. Measure the lidar scan-plane height and the IMU die axes separately.
 
-## Поворот и одометрия
+## Steering and odometry
 
-Рулевая качалка 15 мм, тяга 37 мм между центрами шарниров. Стойки рулевого механизма разнесены на 42,2 мм, поперечина установлена в наружные отверстия. Для угла виртуального переднего колеса δ и скорости середины задней оси v модель использует ω = v · tan(δ) / L. При L = 0,1875 м, v = 0,4 м/с и δ = 0,30 рад получаем около 0,660 рад/с. При старом L = 0,16 м получилось бы 0,773 рад/с, завышение на 17,2%.
+The horn and tie rod measure 15 mm and 37 mm between joint centers. The steering posts are 42.2 mm apart and the crossbar uses the outer holes. For equivalent front steering angle δ and rear-axle midpoint speed v, the bicycle model uses ω = v · tan(δ) / L. With L = 0.1875 m, v = 0.4 m/s, and δ = 0.30 rad, ω is about 0.660 rad/s. The outdated L = 0.16 m yields 0.773 rad/s, 17.2% higher.
 
-Для проверки трапеции при радиусе R = L / |tan δ| и передней колее T углы внутреннего и наружного колёс равны atan(L / (R ∓ T/2)) по модулю. Это идеальная геометрия. Измерить обе стороны с учётом люфта и нуля. Угол качалки не равен δ.
+For turning radius R = L / |tan δ| and front track T, the inner and outer wheel angle magnitudes are atan(L / (R ∓ T/2)). This is ideal Ackermann geometry. Measure both sides with their free play and zero offset. Calibrate horn angle against equivalent steering angle δ.
 
-На валу стоит один диск со 100 линиями. Если N — зарегистрированные события за оборот диска, i — обороты вала за оборот колеса, C — длина прокатки за оборот колеса, то Δs = C · Δticks / (N · i). Определить N по выбранным фронтам. Направление и левое/правое перемещения по одному потоку импульсов однозначно не восстанавливаются.
+The shaft carries one disk with 100 lines. If N is the number of registered events per disk revolution, i is shaft revolutions per wheel revolution, and C is rolling circumference, then Δs = C · Δticks / (N · i). Determine N for the selected edges. A single pulse stream leaves direction and individual left/right wheel motion ambiguous.

@@ -1,6 +1,6 @@
 # LEO2
 
-[Робот Лёша · 3D-модель, механика, подключение модулей, ROS 2 и калибровка](docs/robot/README.md)
+[LEO robot · 3D model, hardware, wiring, ROS 2, and calibration](docs/robot/README.md)
 
 The checked-in robot profile is out of date for the physical build. Verify geometry, wiring and actuator limits before running on hardware.
 

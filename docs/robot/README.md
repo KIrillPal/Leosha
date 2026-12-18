@@ -1,32 +1,32 @@
-# Лёша · устройство робота
+# LEO robot
 
-Лёша — полноприводная платформа WLtoys 144001 с рулевой трапецией, поворотной камерой и круговым лидаром. Raspberry Pi 5 управляет оборудованием и передаёт данные на внешний компьютер. Там работают узлы ROS 2, одометрия, компьютерное зрение и построение карты.
+LEO is a four-wheel-drive robot based on the WLtoys 144001, with Ackermann steering, a pan–tilt camera, and a rotating lidar. The Raspberry Pi 5 controls the onboard hardware and sends telemetry to a separate computer running ROS 2, odometry, computer vision, and mapping.
 
-![Оборот сборки Лёши в Blender. Спереди виден лидар, в центре поворотная камера, сзади Raspberry Pi и спойлер](assets/leo-v121.gif)
+![Blender turntable of LEO with the lidar at the front, the pan–tilt camera in the middle, and the Raspberry Pi and wing at the rear](assets/leo-v121.gif)
 
-Рендер сборки Blender v121. В печатной версии v121B изменены локальные выемки под крепёж нижней части. Вращение показывает компоновку в нейтральном положении. Ход подвески и поворот головы в GIF не моделируются.
+The render uses Blender assembly v121. Print revision v121B adds local fastener clearances to the lower shell. The turntable shows the assembly in its neutral pose with the suspension and camera head fixed.
 
-| Задача | Где искать |
+| Topic | Guide |
 |---|---|
-| Найти датчик или ось привода, пересчитать миллиметры в TF | [Геометрия, системы координат и кинематика](geometry.md) |
-| Собрать корпус, проследить кабель, проверить питание | [Модули, крепёж и проводка](hardware.md) |
-| Определить наличие драйвера и найти исходный код | [Поддержка оборудования и функций](support.md) |
-| Проследить команды, сообщения, время и дерево TF | [Интерфейсы ROS 2 и SLAM](ros2.md) |
-| Проверить робот после сборки и собрать недостающие измерения | [Пуск и калибровка](commissioning.md) |
+| Actuator and sensor positions, wheelbase, and coordinate conversion | [Geometry and kinematics](geometry.md) |
+| Module placement, fasteners, power, and cable routing | [Hardware and wiring](hardware.md) |
+| Available drivers and missing hardware integration | [Software support](support.md) |
+| Commands, topics, timestamps, TF, and mapping | [ROS 2 interfaces](ros2.md) |
+| Bench checks and measurements | [Commissioning and calibration](commissioning.md) |
 
-## Как читать размеры и подключения
+## Sources and conventions
 
-- **Замер** — размер конкретной машины, сообщённый владельцем. Для движения берём базу **187,5 мм под собственным весом**.
-- **CAD** — геометрия сцены v121. Центр корпуса датчика служит ориентиром до измерения его чувствительной точки. Компоновка может отличаться от собранной машины.
-- **Код** — результат чтения ветки `slam` на ревизии `8c28ec0`. Наличие драйвера не подтверждает стендовый тест.
-- **Конфигурация устарела.** [robot.yaml](../../config/robot.yaml) описывает параметры запуска в репозитории. Они не подтверждают размеры, ограничения приводов и настройки конкретного робота. В документации они приведены отдельно для диагностики.
-- **Порты, пины, номера каналов и цвета проводов ориентировочные.** До включения сверить с платами, прозвонить жгуты и проверить конфигурацию загруженного клиента. Номера на колодке Raspberry Pi здесь физические, счёт от контакта 1.
+- **Measurements** come from the physical robot. Use a starting wheelbase of **187.5 mm under the robot's own weight**.
+- **CAD dimensions** come from scene v121. A sensor housing center is a reference point until its sensing origin is measured. The physical build may differ from the scene.
+- **Software support** is based on the code on branch `slam` at revision `8c28ec0`. Driver availability still requires bench verification.
+- **The checked-in configuration is outdated.** [robot.yaml](../../config/robot.yaml) is the repository's launch profile. Its dimensions, limits, and hardware settings are listed separately to help diagnose the running system.
+- **Ports, pins, channels, and wire colors are approximate.** Check the boards, trace each harness, and confirm the active client configuration before applying power. Raspberry Pi header numbers refer to physical pins, counted from pin 1.
 
-## Что влияет на запуск
+## Before running on hardware
 
-1. Установленный пятижильный руль требует отдельного управления мотором и обратной связи. В клиенте пока есть только выход PWM руля через PCA9685.
-2. Телеметрия скорости и углов передаёт состояние команд. Драйверы IMU и диска энкодера ещё не поставляют измерения.
-3. Для карты нужно согласовать базу, положение лидара и реальный ноль скана. Для проекции изображения в карту нужны ещё смещения осей головы и калибровка камеры.
-4. Внешнее питание сервоприводов и питание от ESC требуют проверки до подключения общего жгута.
+1. The installed five-wire steering servo needs motor control and position feedback. The client currently provides a PCA9685 PWM steering output.
+2. Speed and head angles in telemetry come from commands. The IMU and optical encoder have yet to supply physical readings to the client.
+3. Before mapping, verify the wheelbase, lidar position, and scan zero. Image projection into the map also requires head-axis offsets and camera calibration.
+4. Verify the external servo supply and ESC power connections before attaching the shared harness.
 
-[Установка проекта](../../README.md) · [Архитектура сервера и клиента](../ARCHITECTURE.md) · [Профилирование](../PROFILING.md)
+[Project setup](../../README.md) · [Client and server architecture](../ARCHITECTURE.md) · [Profiling](../PROFILING.md)

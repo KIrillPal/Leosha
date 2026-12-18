@@ -1,84 +1,84 @@
-# Модули, крепёж и проводка
+# Hardware, fasteners, and wiring
 
-[К оглавлению](README.md) · [Что поддерживает код](support.md) · [Координаты](geometry.md)
+[Contents](README.md) · [Software support](support.md) · [Coordinates](geometry.md)
 
-**Это карта жгутов для сборки. Положения USB, контакты, каналы, полярность и цвета приблизительны.** Для каждой линии сверить оба конца с реальной платой. Разводка пятижильного руля требует отдельной прозвонки. В таблицах указана длина по оси трассы в миллиметрах.
+**USB port assignments, pins, channels, polarity, and wire colors are approximate.** Verify both ends of each harness against the physical boards. Trace the five steering wires individually. Cable lengths in the tables are measured along the route in millimeters.
 
-## Размещение по ярусам
+## Module placement
 
-| Место по ходу движения | Узел | Установка и назначение |
+| Position | Module | Installation and purpose |
 |---|---|---|
-| Верх, впереди | YDLIDAR T‑Mini | Вращающийся сканер в посадке 38,6 × 38,6 мм по габариту прибора. Проверить задний сектор, его частично закрывает голова |
-| Верх, центр | Голова | Нижняя скоба 05 удерживает DS3225MG валом вверх сзади. Круглая качалка DS‑R003B несёт вторую скобу 05. MG995 variant B валом вправо поворачивает через вторую качалку П-скобу 04 с камерой |
-| Верх, на скобе | Waveshare OV5640 | Камера смотрит вперёд. Шлейф уходит за голову, оставить петлю на обе оси. Уточнить фактическую маркировку сенсора |
-| Верх, слева | PCA9685 | 16 выходов PWM, гребёнки для приводов, внешнее питание через зелёный клеммник |
-| Верх, справа | Steering servo adapter | Макетная плата 80,2 × 20,4 × 1,6. Снизу 6 мм на проводку, сверху 14 мм на модули. Синий ADS1115 считывает положение, красный TB6612 управляет двигателем по проекту |
-| Верх, сзади | Raspberry Pi 5 | USB направлены вправо. Под платой проходят линии контроллера. Оставить доступ к CSI, питанию и охлаждению |
-| Под крышкой | USB-адаптер YDLIDAR | Полка над аккумулятором. Корпус 38 × 31 × 10,75 на основании 55 × 38 × 2. Жгут входит в середину длинной стороны |
-| Правый борт | EDUP 802.11ac | USB-удлинитель в ложементах. Корпус адаптера 35,2 × 21,05 × 12,2 без вилки. База до шарнира 31,7, излучатель от оси 164 |
-| Низ, впереди слева | Yahboom YB‑MRA02 V1.0 | Плата 31,1 × 24,6 × 1,6 в корпусе переднего упора батареи. USB-C обращён наружу. Монтажные отверстия Ø1,9 с шагом 24,9 × 17 |
-| Низ, центральный вал | Оптический энкодер | Диск Ø22 × 0,3 с отверстием Ø5 и 100 линиями проходит в вилке. Ушки Ø3,5, шаг 12,95. Проверить свободное вращение у прорези распорки |
-| Низ, впереди справа | Пятижильный руль | Корпус под перемычкой 1265. Высота вдоль выхода 26,95 + 2,85 + 3,8 = 33,6. Шестерня Ø5,87. Качалка соединена с правым сервосейвером |
-| Низ, справа | Коллекторный 550 | Банка Ø35,75 × 57, торцевая плата 2,3, латунная опора 5,9. Пиньон вращает ведомое колесо, продольный вал, передний и задний дифференциалы и полуоси |
-| Низ, слева | HJ 903462 и Hobbywing QuicRun 1060 | 2S, 7,4 В, 2000 мА·ч, 70,5 × 34,7 × 15,9. Регулятор удерживается задним упором 1261. Выключатель в боковой стенке |
-| Под алюминием | Xiaomi Power Bank 10000 mAh 45 W | 102 × 70,5 × 13,9 по уточнённому замеру. Центральный прижим с М2,5. Проверить дорожный просвет |
-| Спойлер | Geekworm Dual PD для Pi 5 | Плата 55 × 44 заподлицо с рамкой 5,4. Четыре отверстия Ø3 с шагом 48 × 32,2. Вентилятор около Ø28, высота 7,5 на стойках 4,9 |
+| Upper deck, front | YDLIDAR T-Mini | Rotating scanner, footprint 38.6 × 38.6 mm. The head partly obstructs the rear sector |
+| Upper deck, center | Pan–tilt head | Lower bracket 05 holds the DS3225MG with its rear output pointing up. A round DS-R003B horn carries a second bracket 05. The MG995 variant B output points right and carries camera U-bracket 04 through a second horn |
+| Camera bracket | Waveshare OV5640 | Faces forward. Route the flex cable behind the head with slack for both axes. Verify the sensor marking |
+| Upper deck, left | PCA9685 | 16 PWM outputs, servo headers, and an external power terminal |
+| Upper deck, right | Steering servo adapter | 80.2 × 20.4 × 1.6 perfboard, 6 mm for wiring underneath, 14 mm for modules above. The blue ADS1115 reads position and the red TB6612 is intended to drive the steering motor |
+| Upper deck, rear | Raspberry Pi 5 | USB ports face right. Controller wires run underneath. Leave access to CSI, power, and cooling |
+| Under the cover | YDLIDAR USB adapter | Shelf above the battery. Housing 38 × 31 × 10.75 on a 55 × 38 × 2 base. The harness enters at the middle of the long side |
+| Right side | EDUP 802.11ac | USB extension held in cradles. Adapter body 35.2 × 21.05 × 12.2 excluding plug. Base length to pivot 31.7, radiator length from pivot 164 |
+| Lower deck, front left | Yahboom YB-MRA02 V1.0 | 31.1 × 24.6 × 1.6 PCB in the front battery stop housing. USB-C faces outward. Ø1.9 mounting holes on a 24.9 × 17 pattern |
+| Lower deck, center shaft | Optical encoder | Ø22 × 0.3 disk with Ø5 bore and 100 lines passes through the sensor fork. Ø3.5 mounting holes, 12.95 spacing. Check rotation through the brace slot |
+| Lower deck, front right | Five-wire steering servo | Under retainer 1265. Length along output axis 26.95 + 2.85 + 3.8 ≈ 33.6. Output spline Ø5.87. Horn connects to the right servo saver |
+| Lower deck, right | 550 brushed motor | Ø35.75 × 57 can, 2.3 terminal PCB, 5.9 brass mount. The pinion drives the spur gear, center shaft, front and rear differentials, and half-shafts |
+| Lower deck, left | HJ 903462 and Hobbywing QuicRun 1060 | 2S, 7.4 V, 2000 mAh, 70.5 × 34.7 × 15.9 battery. Rear stop 1261 holds the ESC. Switch mounted in the sidewall |
+| Below the aluminum plate | Xiaomi 10000 mAh 45 W power bank | 102 × 70.5 × 13.9 per the revised thickness measurement. Center clamp with M2.5 hardware. Check ground clearance |
+| Rear wing | Geekworm Dual PD for Pi 5 | 55 × 44 PCB flush with the 5.4 frame. Four Ø3 holes on a 48 × 32.2 pattern. Fan about Ø28, 7.5 high on 4.9 standoffs |
 
-## Соединения Raspberry Pi
+## Raspberry Pi connections
 
-| Откуда → куда | Линия и маршрут |
+| From → to | Cable and route |
 |---|---|
-| Лидар → его USB-адаптер | 4 × 140, чёрный / жёлтый / зелёный / красный. Белая вилка у лидара выступает примерно на 1 мм |
-| Адаптер → Pi | 140, два угловых USB-C, переходник C–A, ориентировочно верхнее заднее гнездо. USB должен передавать данные |
-| IMU → Pi | 300, угловые C и A, внутри корпуса до нижнего переднего USB |
-| Pi → EDUP | Нижний задний USB, угловая вилка, 180 гибкого кабеля Ø4,6 и ещё 30 прямого гнезда. Не перегружать шарнир |
-| Камера → Pi | HBV-Raspberry-300FPC, 300 с широкой частью. 15 контактов со стороны камеры, 22 со стороны Pi, ширина 16,1 / 11,5. Проверить ориентацию контактов в защёлках |
-| Pi → PCA9685 | Ориентировочно 1 → VCC логики, 6 → GND, 3 → SDA, 5 → SCL. Под платой и вверх сбоку. По модели 137 / 143 / 161 / 175 соответственно |
-| Pi → рулевой адаптер | 6 × 100 на физические 17, 25, 15, 16, 29 и 31. По владельцу 15/16 переназначены под SDA/SCL. Подтвердить порядок и конфигурацию шины. Предположительно 17/25 — логическое питание и земля. Назначение 29/31 и разводку управления TB6612 проверить |
-| PCA9685 → рулевой адаптер | Линия V+ 200 за шеей от ряда питания сервоприводов. Уточнить реальное напряжение и общий возврат тока |
+| Lidar → lidar USB adapter | Four 140 mm wires, black / yellow / green / red. The white plug protrudes about 1 mm at the lidar |
+| Lidar adapter → Pi | 140, two right-angle USB-C ends, C-to-A adapter, nominally the upper rear USB port. Use a data cable |
+| IMU → Pi | 300, right-angle USB-C and USB-A, routed inside to the lower front USB port |
+| Pi → EDUP | Lower rear USB port, right-angle plug, 180 flexible cable Ø4.6 plus a 30 straight receptacle. Keep strain off the hinge |
+| Camera → Pi | HBV-Raspberry-300FPC, 300 including the wide end. 15 contacts at the camera and 22 at the Pi, widths 16.1 and 11.5. Check contact orientation at both latches |
+| Pi → PCA9685 | Approximate physical pins 1 → logic VCC, 6 → GND, 3 → SDA, 5 → SCL. Runs beneath the board and up the side. CAD lengths 137 / 143 / 161 / 175 respectively |
+| Pi → steering adapter | Six 100 mm leads to physical pins 17, 25, 15, 16, 29, and 31. The builder repurposed 15/16 for SDA/SCL. Confirm the order and bus configuration. Pins 17/25 are presumed logic power and ground. Verify 29/31 and the TB6612 control wiring |
+| PCA9685 → steering adapter | V+ lead, 200 behind the neck from the servo supply rail. Verify supply voltage and common return |
 
-## Силовые и управляющие цепи
+## Power and control wiring
 
 ```mermaid
 flowchart LR
   BAT["HJ 2S"] --> ESC["QuicRun 1060"]
-  SW["Выключатель"] --- ESC
-  ESC --> M["550 → вал → дифференциалы"]
+  SW["Switch"] --- ESC
+  ESC --> M["550 → shaft → differentials"]
   PI["Raspberry Pi 5"] -->|I2C| PWM["PCA9685"]
   PWM -->|PWM| ESC
   PWM --> PAN["DS3225MG"]
   PWM --> TILT["MG995 B"]
-  EXT["Панельный USB-C"] -->|V+ и GND| PWM
-  PWM -->|V+| A["Адаптер руля"]
-  PI <-->|I2C и GPIO| A
-  A <-->|5 жил| R["Мотор и датчик руля"]
+  EXT["Panel USB-C"] -->|V+ and GND| PWM
+  PWM -->|V+| A["Steering adapter"]
+  PI <-->|I2C and GPIO| A
+  A <-->|5 wires| R["Steering motor and position sensor"]
   PB["Xiaomi"] -.-> PD["Geekworm PD"]
   PD -.-> PI
 ```
 
-Пунктир показывает предполагаемый путь питания вычислителя. В CAD нет законченной схемы источников, преобразования и согласования USB PD. Проверить допустимые профили напряжения и тока каждого звена. Разъём USB-C сам по себе не задаёт напряжение. Не объединять выход BEC регулятора с внешним питанием V+ без проверки развязки. Логическое VCC, силовое V+ и вход аккумулятора различны. Согласовать общую землю сигналов до подачи питания.
+Dotted lines show the proposed computer power path. The power sources, conversion, and USB PD negotiation still need verification on the physical build. Verify the supported voltage and current profiles at each connection. Check isolation before combining the ESC BEC output with the external V+ supply. Logic VCC, servo V+, and the battery input are separate. Verify the common signal ground before applying power.
 
-| Соединение | Длина и детали |
+| Connection | Length and details |
 |---|---|
-| ESC → мотор | По 170 на каждую ветвь. От пайки 50, затем гильза 40 × Ø6,5 и 80 до ESC. Красный нижний → жёлтый, чёрный верхний → синий. Силовые провода Ø3 внутри над мотором |
-| Батарея → ESC | Силовая пара с Т-разъёмом, от ESC около 90 плюс разъём. В сцене концы оставлены разомкнутыми. Белый балансировочный разъём батареи выведен наружу |
-| ESC → PCA9685 | 200 с наконечником, в CAD 188 гибкой части и 12 на наконечник. Проверить сигнал, землю и наличие напряжения на средней жиле |
-| ESC → выключатель | 60, два провода. Межцентровое 14,5, модель выключателя 14,4 |
-| Панельный USB-C → клеммы PCA9685 | 55, красный и чёрный. Ушки толщиной 1,9, отверстия Ø2, шаг 14,5 |
-| Рулевой адаптер → руль | 5 × 270. Чёрный, красный, белый, жёлтый, коричневый. Отдельно определить пару двигателя и три вывода потенциометра |
-| PCA9685 → голова | В нейтрали трассы pan 62–64, tilt 95–97. Для сборки добавить запас по фактическому ходу |
-| Оптопара → обработка | Вывод через корпус IMU. Получатель, распиновка, напряжение и счётчик фронтов не подтверждены |
+| ESC → motor | 170 per branch. 50 from the motor solder joint, then a 40 × Ø6.5 connector sleeve and 80 to the ESC. Lower red → yellow, upper black → blue. Ø3 wires routed inside above the motor |
+| Battery → ESC | T-connector power pair, about 90 from the ESC plus the connector. Ends are unplugged in CAD. The white battery balance connector routes outside |
+| ESC → PCA9685 | 200 including connector, with 188 flexible cable and 12 for the end in CAD. Verify signal, ground, and voltage on the center wire |
+| ESC → switch | Two 60 mm wires. Switch mounting pitch 14.5 measured, 14.4 in CAD |
+| Panel USB-C → PCA9685 terminal block | 55, red and black. Tabs 1.9 thick with Ø2 holes on 14.5 centers |
+| Steering adapter → steering servo | Five 270 mm leads, black, red, white, yellow, and brown. Identify the motor pair and the three potentiometer leads |
+| PCA9685 → head | Neutral routes 62–64 for pan and 95–97 for tilt. Provide slack for the physical range |
+| Optical fork → processing | Wires exit through the IMU housing. Receiver, pinout, voltage, and edge counting remain unverified |
 
-[Ведомость 40 трасс CAD](assets/harness.csv) содержит длины, диаметры, радиусы по оси и координаты концов в Blender. Пустой номинал означает длину по компоновке. Радиусы USB лидара / IMU / EDUP около 7,9 / 9,5 / 12,6 мм. Это геометрия модели. Допустимые радиусы реальных кабелей неизвестны. В модели есть почти касающиеся провода с зазором 0,03 мм. Проверить перетирание у кромок, ротора, тяг и головок болтов.
+The [40-route CAD harness schedule](assets/harness.csv) lists lengths, diameters, centerline bend radii, and Blender endpoints. A blank nominal length indicates a CAD-derived route length. The modeled lidar / IMU / EDUP USB bend radii are approximately 7.9 / 9.5 / 12.6 mm. Check the actual cables for allowable bend radius. The smallest modeled gap between wires is 0.03 mm. Inspect for rubbing at edges, the rotor, the tie rods, and bolt heads.
 
-## Сборка v121B
+## v121B assembly
 
-Низ объединён с распоркой 1259 и садится на борта П-образными направляющими. Верх 182 × 118 с пятью понижениями на 3 мм. Сначала поставить батарею, затем нижний корпус с заранее установленным адаптером, выключателем и панельным разъёмом. Для извлечения батареи нижнюю часть придётся снять. Подготовить верх отдельно, пропустить жгуты и соединить половины.
+The lower shell incorporates brace 1259 and fits over the sidewalls with U-shaped guides. The 182 × 118 upper deck has five 3 mm recesses. Fit the battery first, then the lower shell with its adapter, switch, and panel connector installed. Battery removal requires taking off the lower shell. Assemble the upper deck separately, thread the harnesses through, then join the shells.
 
-| Крепление | Количество | Межцентровые расстояния, мм |
+| Fastener | Count | Mounting dimensions, mm |
 |---|---:|---|
-| М2×8 с гайкой | 24 | По 4 на скобу 20 × 14, Pi 49 × 58,09, PCA 56,1 × 19, адаптер руля 76 × 15,5, адаптер лидара 23,75 × 45,8. Ещё по 2 на USB-C и выключатель |
-| М2×20 с гайкой снизу | 2 | Лидар 39,88 по диагонали CAD, около 40,2 по замеру. Горловина под головку около Ø3,58 |
-| М3×10 с гайкой | 7 | Стяжка половин без потая. Самая узкая полная опора Ø6,2. У X=119, Y=−54 отвести провода I²C |
+| M2×8 with nut | 24 | Four each for the head bracket (20 × 14), Pi (49 × 58.09), PCA (56.1 × 19), steering adapter (76 × 15.5), and lidar adapter (23.75 × 45.8). Two each for panel USB-C and switch |
+| M2×20 with nut underneath | 2 | Lidar pitch 39.88 diagonally in CAD, around 40.2 measured. Head passage about Ø3.58 |
+| M3×10 with nut | 7 | Joins the shells through straight holes. The narrowest full head seat is Ø6.2. Move the I²C wiring aside at X=119, Y=−54 |
 
-Гайки ставить до заполнения корпуса. Проверка 33 проходов на голом пластике не учитывает усадку и инструмент. Для панельного USB-C при гайках под ключ 4 остаётся 10,5 мм между гранями. Условный корпус разъёма в сцене шириной 11,6 мешает гайкам. Измерить реальную ширину у ушек. Отверстия Ø2,0 на плате адаптера и ушках не дают гарантированного зазора под М2.
+Insert the nuts before fitting the electronics. All 33 paths were checked on the bare CAD shell. Print shrinkage and tool access still require a physical check. The panel USB-C leaves 10.5 mm between the flats of the 4 mm nuts. The 11.6 mm connector placeholder in CAD interferes with them. Measure the physical housing at the mounting tabs. Verify M2 fit in the nominal Ø2.0 holes on the adapter board and tabs.

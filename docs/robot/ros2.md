@@ -1,77 +1,77 @@
-# ROS 2, транспорт и карта
+# ROS 2, transport, and mapping
 
-[К оглавлению](README.md) · [Геометрия](geometry.md) · [Проверка на стенде](commissioning.md)
+[Contents](README.md) · [Geometry](geometry.md) · [Bench checks](commissioning.md)
 
-На роботе работает Python-клиент. На внешней машине [launch-файл](../../src/server/launch/leo.launch.py) поднимает ROS 2 и статические TF. [robot_bridge](../../src/server/leo_server/nodes/robot_bridge/node.py) связывает ROS с клиентом. Ветка использует собственные команды движения и головы. Для интеграции с другим контроллером сначала проверить владельца команд и тип сообщений.
+A Python client runs on the robot. The launch file starts ROS 2 and static transforms on a separate machine. The bridge connects ROS to the client. Before integrating another controller, identify the current command publisher and confirm the message type. [Launch](../../src/server/launch/leo.launch.py) · [Bridge](../../src/server/leo_server/nodes/robot_bridge/node.py)
 
-## Сеанс
+## Session and timing
 
-| Поток | Кто слушает | Что передаётся |
+| Flow | Listener | Payload |
 |---|---|---|
-| REQ → REP, TCP 5551 | Сервер | Запрос Pi, согласование сеанса, конфигурация клиента и порты. HANDSHAKE_PORT задан в протоколе |
-| PUB → SUB, TCP 5550 | Сервер | От клиента Telemetry, время, последовательность, состояние приводов, свежие сканы, JPEG, частоты и опциональные поля |
-| PUB → SUB, TCP 5552 | Pi | Сервер подключается к адресу робота и передаёт Command. Обратная достижимость Pi обязательна |
+| REQ → REP, TCP 5551 | Server | Session request from Pi, client configuration, and stream ports. HANDSHAKE_PORT is fixed in the protocol |
+| PUB → SUB, TCP 5550 | Server | Client Telemetry, timestamp, sequence, actuator state, fresh scans and JPEG frames, rates, and optional fields |
+| PUB → SUB, TCP 5552 | Pi | Server Command packets. The server needs a return route to the Pi |
 
-5550/5552 — значения из старого профиля. Проверить фактический сеанс, сетевые интерфейсы и правила доступа. Сериализация MessagePack. Формат см. в [leo_protocol](../../src/shared/leo_protocol/protocol.py), стороны соединения в [клиенте](../../src/client/leo_client/link.py) и [сервере](../../src/server/leo_server/nodes/robot_bridge/link.py).
+5550 and 5552 come from the old profile. Verify the actual session, interfaces, and access rules. Wire messages use MessagePack. [Protocol](../../src/shared/leo_protocol/protocol.py) · [Client link](../../src/client/leo_client/link.py) · [Server link](../../src/server/leo_server/nodes/robot_bridge/link.py)
 
-Скан и JPEG передаются при новой временной отметке. [ClockSync](../../src/server/leo_server/nodes/robot_bridge/clock_sync.py) оценивает сдвиг монотонных часов Pi к ROS по минимуму разностей за окно до 15 наблюдений и учитывает скачки часов. Время захвата изображения и скана переводится в ROS. Состояние головы и применённая команда получают время моста. При движении камеры отдельно проверить временную ошибку между кадром и TF.
+The client sends scan and JPEG data when their timestamps change. ClockSync estimates the offset between the Pi monotonic clock and ROS time from the minimum difference over a window of up to 15 samples and accounts for clock steps. Scan and image timestamps use converted capture time. Head state and applied commands use the bridge clock. Measure the timing difference between image and TF when the camera moves. [ClockSync](../../src/server/leo_server/nodes/robot_bridge/clock_sync.py)
 
-## Обмен сообщениями
+## Topics and services
 
-| Тема или сервис | Тип | Откуда → куда и смысл |
+| Interface | Type | Data flow and meaning |
 |---|---|---|
-| `/teleop/input` | std_msgs/String | web_ui → mode_manager, ввод оператора |
-| `/cmd/drive` | Drive, см. ниже | mode_manager → robot_bridge, скорость м/с и угол поворота рад |
-| `/cmd/head` | sensor_msgs/JointState | mode_manager → мост. position[0:2] — head_pan, head_tilt в рад. По сети углы в градусах |
-| `/robot/applied` | Drive | Мост → odometry. Задание после ограничений клиента, без измерения фактического перемещения |
-| `/joint_states` | sensor_msgs/JointState | Мост → mode_manager. Только две оси головы, восстановленные из команд |
-| `/scan` | sensor_msgs/LaserScan | Мост → odometry, mode_manager, web_ui, slam_toolbox. Кадр laser, дальности в м, углы в рад |
-| `/camera/image/compressed` | sensor_msgs/CompressedImage | Мост → vision и web_ui, JPEG, кадр camera |
-| `/vision/persons` | std_msgs/String | vision → mode_manager, JSON с объектами и данными кадра |
-| `/imu` | sensor_msgs/Imu | Мост → odometry только при наличии gyro_z. Заполняется angular_velocity.z, кадр base_link. Сейчас аппаратного потока нет |
-| `/odom` | nav_msgs/Odometry | odometry → потребители позы, odom и дочерний base_link |
-| `/map` | nav_msgs/OccupancyGrid | slam_toolbox → web_ui и RViz в режиме карты |
-| `/odometry/reset` | std_srvs/Trigger | mode_manager → odometry. Сбрасывает историю сканов, поза сохраняется |
-| `/robot/status` | std_msgs/String | Мост → odometry и web_ui, доступность модулей и возраст ответа |
-| `/leo/mode`, `/leo/ui` | std_msgs/String | mode_manager → web_ui, выбранный режим и состояние интерфейса |
-| `/leo/robot_ip_set`, `/leo/robot_ip` | std_msgs/String | web_ui → мост и обратно, запрос смены и текущий адрес |
-| `/leo/heartbeat`, `/leo/system_stats` | std_msgs/String | Узлы и мост → monitor, статистика также в web_ui |
-| `/sim/ground_truth` | std_msgs/String | Мост при наличии эталона симулятора, для сравнения с одометрией |
+| `/teleop/input` | std_msgs/String | web_ui → mode_manager, operator input |
+| `/cmd/drive` | Drive | mode_manager → robot_bridge, speed in m/s and steering angle in rad |
+| `/cmd/head` | sensor_msgs/JointState | mode_manager → bridge. The first two position values are head_pan and head_tilt in rad. The wire protocol uses degrees |
+| `/robot/applied` | Drive | Bridge → odometry, commands after client-side limiting. Actual displacement is unmeasured |
+| `/joint_states` | sensor_msgs/JointState | Bridge → mode_manager, two head axes inferred from commands |
+| `/scan` | sensor_msgs/LaserScan | Bridge → odometry, mode_manager, web_ui, slam_toolbox. Frame laser, meters and radians |
+| `/camera/image/compressed` | sensor_msgs/CompressedImage | Bridge → vision and web_ui, JPEG in camera frame |
+| `/vision/persons` | std_msgs/String | vision → mode_manager, JSON detections and frame data |
+| `/imu` | sensor_msgs/Imu | Bridge → odometry when gyro_z is present. Populates angular_velocity.z in base_link. The hardware client currently supplies no readings |
+| `/odom` | nav_msgs/Odometry | odometry → pose consumers, parent odom and child base_link |
+| `/map` | nav_msgs/OccupancyGrid | slam_toolbox → web_ui and RViz in mapping mode |
+| `/odometry/reset` | std_srvs/Trigger | mode_manager → odometry, clears scan history and retains pose |
+| `/robot/status` | std_msgs/String | Bridge → odometry and web_ui, module status and response age |
+| `/leo/mode`, `/leo/ui` | std_msgs/String | mode_manager → web_ui, active mode and interface state |
+| `/leo/robot_ip_set`, `/leo/robot_ip` | std_msgs/String | web_ui → bridge and back, address change request and current address |
+| `/leo/heartbeat`, `/leo/system_stats` | std_msgs/String | Nodes and bridge → monitor. Web UI also consumes system statistics |
+| `/sim/ground_truth` | std_msgs/String | Bridge publishes a simulator reference pose for odometry comparisons when available |
 
-**Drive** выбирается [общим адаптером](../../src/server/leo_server/common/drive.py). При наличии ackermann_msgs используется AckermannDriveStamped с drive.speed и drive.steering_angle. Иначе используется TwistStamped с linear.x и **angular.z в радианах угла руля**. Обычная угловая скорость в рад/с здесь дала бы неверный поворот. Для сопряжения с cmd_vel требуется явное преобразование δ = atan(L · ω / v) с обработкой нулевой скорости, знака заднего хода и ограничений. Платформа не разворачивается на месте.
+**Drive** uses AckermannDriveStamped with drive.speed and drive.steering_angle when ackermann_msgs is installed. The TwistStamped fallback uses linear.x for speed and **angular.z for steering angle in radians**. Forwarding a yaw rate directly to this field would command the wrong angle. A cmd_vel adapter needs δ = atan(L · ω / v) with explicit handling of zero speed, reverse, and steering limits. The platform has no turn-in-place motion. [Message adapter](../../src/server/leo_server/common/drive.py)
 
-## Фактическое дерево TF
+## Published TF tree
 
 ```text
-map                          slam_toolbox в teleop_slam
-└── odom                     коррекция карты
-    └── base_link            odometry, плоские x, y, yaw
-        ├── laser            статический TF из launch
-        └── head_base        статический TF из launch
+map                          slam_toolbox in teleop_slam
+└── odom                     map correction
+    └── base_link            odometry, planar x, y, yaw
+        ├── laser            static launch transform
+        └── head_base        static launch transform
             └── head_yaw     robot_bridge, Rz(pan)
                 └── camera   robot_bridge, Ry(tilt)
 ```
 
-Динамические повороты опубликованы через /tf, постоянные смещения через /tf_static. В двух динамических звеньях нулевые переносы. Значит, сейчас центр камеры в TF остаётся на оси головы при повороте. Реальные смещения приведены [в таблице и формуле](geometry.md). Отдельные TF для IMU, колёс, диска, оптической системы камеры и проекции базы на пол не публикуются этим launch-файлом.
+Dynamic rotations go to /tf and static offsets to /tf_static. Both dynamic head links have zero translation, so the camera stays at the head origin in TF during motion. The geometry guide gives the physical offsets. The current launch has no separate IMU, wheel, encoder disk, camera optical, or ground projection frames. [CAD reference points](geometry.md)
 
-## Как получается карта
+## Mapping pipeline
 
-1. [Драйвер](../../src/client/leo_client/hardware/lidar.py) перебирает порты SDK, оставляя последний найденный, с исходным /dev/ydlidar. При подключении нескольких USB-устройств проверить выбор. Угол вычисляется как sign × raw − zero. Затем [scan_grid](../../src/client/leo_client/hardware/scan_grid.py) строит равномерную сетку [−π, π), оставляет ближайшую валидную точку на луч и NaN в пустых ячейках.
-2. [Одометрия](../../src/server/leo_server/nodes/odometry/node.py) получает скорость и руль из /robot/applied. [Tracker](../../src/server/leo_server/nodes/odometry/tracker.py) прогнозирует движение и использует сопоставление последовательных сканов. В локальном сопоставлении нет явной компенсации смещения лидара через TF. Проверить систематический сдвиг на дуге, особенно при вынесенном вперёд сканере.
-3. В teleop_slam [менеджер](../../src/server/leo_server/nodes/mode_manager/slam_process.py) запускает slam_toolbox. Для коррекции map → odom нужны /scan и цепочка odom → base_link → laser на момент скана. В других режимах отсутствие /map ожидаемо. Перед выходом из режима сохранить нужную карту.
-4. Мост опрашивает связь каждые 10 мс и повторяет команду каждые 20 мс. Watchdog клиента следит за поступлением пакетов. Если источник команд остановился, а мост продолжает повторять последнюю команду, этот таймер сам по себе не гарантирует остановку.
+1. The lidar driver starts with /dev/ydlidar and uses the last port returned by the SDK if it lists any. Verify port selection with multiple USB devices present. It computes angle = sign × raw − zero. The grid covers [−π, π) with constant spacing and retains the closest valid point per bin. Empty bins are NaN. [Driver](../../src/client/leo_client/hardware/lidar.py) · [Grid](../../src/client/leo_client/hardware/scan_grid.py)
+2. Odometry predicts motion from /robot/applied and matches consecutive scans. The local matcher has no explicit lidar-offset compensation through TF. Check systematic errors on a curve, particularly with the scanner mounted forward. [Odometry node](../../src/server/leo_server/nodes/odometry/node.py) · [Tracker](../../src/server/leo_server/nodes/odometry/tracker.py)
+3. In teleop_slam the manager starts slam_toolbox. The map → odom correction needs /scan and the odom → base_link → laser chain at the scan timestamp. A map is expected in mapping mode. Save the map before leaving that mode. [SLAM process](../../src/server/leo_server/nodes/mode_manager/slam_process.py)
+4. The bridge polls every 10 ms and repeats commands every 20 ms. The client watchdog tracks packet arrivals. If command production stops and the bridge continues repeating the previous command, packet freshness alone cannot ensure a stop.
 
-## Устаревший профиль в репозитории
+## Outdated repository profile
 
-Значения ниже нужны для поиска расхождений при запуске. Они не являются рекомендацией для сборки. Перед испытаниями проверить путь LEO_CONFIG и параметры работающих узлов.
+Use this table to diagnose launch discrepancies. Check LEO_CONFIG and the live node parameters before testing. [robot.yaml](../../config/robot.yaml)
 
-| Раздел | Что записано в robot.yaml на 8c28ec0 | Что сверить |
+| Section | Profile at 8c28ec0 | Verify on the robot |
 |---|---|---|
-| geometry | L 0,160 м, laser (0,080, 0, 0,120), yaw 0, head_base (0,120, 0, 0,170) м | Измеренная база 0,1875 м и физическое начало координат. Уточнить ось, высоту и ноль лидара |
-| client.servos | Общие 250 Гц. CH0 ESC, CH1 руль, CH2 pan, CH3 tilt. Импульсы соответственно 1000–2000, 1000–2000, 300–1800 и 1000–2000 мкс | Проверить допустимые параметры каждого устройства раздельно. CH1 не реализует управление TB6612 |
-| client.calibration | Нули pan / tilt 135° / 15°, команды ±135° и −10…75°, руль инвертирован, предел 0,5 рад, нейтраль тяги 0,05 | Не подавать эти пределы без определения механических упоров и нейтрали |
-| client.lidar | 230400 бод, 10 Гц, 360 лучей, 0,02–6 м, знак инвертирован, zero −90°, маска 150°…−150° ближе 0,12 м | Проверить тип сканера, направление и затенение головы |
-| client.camera | 640 × 480, 30 кадров/с, JPEG 70, профиль imx290 | Определить сенсор и реальную частоту |
-| client / modes / odometry | Команды клиента 100 Гц, телеметрия 30, поведение и одометрия 50. Watchdog 100 / 500 мс | Измерить частоты и задержки. IMU, encoder и visual отключены |
-| slam_toolbox | Ячейка 0,05 м, диапазон 0,08–6 м, обновление карты 0,5 с | Измерить масштаб и проверить синхронизацию |
-| web_ui / monitor | HTTP 8080 / 8081 | Актуальные адреса и доступность в доверенной сети |
+| geometry | L 0.160 m, laser (0.080, 0, 0.120) m, yaw 0, head_base (0.120, 0, 0.170) m | Measured L of 0.1875 m, frame origin, lidar axis, beam height and zero |
+| client.servos | Shared 250 Hz. CH0 ESC, CH1 steering, CH2 pan, CH3 tilt. Pulse ranges 1000–2000, 1000–2000, 300–1800, and 1000–2000 µs respectively | Limits for each device. The CH1 driver supplies PWM and the steering assembly requires TB6612 control |
+| client.calibration | Pan and tilt zeros 135° and 15°, command limits ±135° and −10…75°, inverted steering limited to 0.5 rad, neutral throttle 0.05 | Physical stops, signs, and neutral |
+| client.lidar | 230400 baud, 10 Hz, 360 rays, 0.02–6 m, inverted sign, zero −90°, mask 150° through −150° below 0.12 m | Scanner type, direction, and obstruction by the head |
+| client.camera | 640 × 480, 30 fps, JPEG 70, imx290 profile | Actual sensor and capture rate |
+| client / modes / odometry | Client command loop 100 Hz, telemetry 30 Hz, modes and odometry 50 Hz, watchdog 100 / 500 ms. IMU, encoder, and visual sources disabled | Observed rates and delays |
+| slam_toolbox | 0.05 m cells, 0.08–6 m range, 0.5 s map update interval | Scale and timestamp alignment |
+| web_ui / monitor | HTTP 8080 / 8081 | Active addresses and trusted network reachability |
