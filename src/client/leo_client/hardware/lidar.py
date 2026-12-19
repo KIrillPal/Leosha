@@ -70,27 +70,44 @@ class Lidar:
         import ydlidar
 
         ydlidar.os_init()
+        while not self._stop.is_set():
+            try:
+                self._capture(ydlidar)
+            except (OSError, RuntimeError) as exc:
+                LOGGER.warning("lidar connection failed: %s", exc)
+            if self._stop.wait(3.0):
+                break
+
+    def _capture(self, ydlidar) -> None:
         port = "/dev/ydlidar"
         for _key, value in ydlidar.lidarPortList().items():
             port = value
         laser = ydlidar.CYdLidar()
-        self._configure(ydlidar, laser, port)
-        if not laser.initialize() or not laser.turnOn():
-            laser.disconnecting()
-            return
-        scan = ydlidar.LaserScan()
-        period = 1.0 / float(self._cfg["scan_hz"])
         try:
-            while not self._stop.is_set():
-                started = time.monotonic()
-                if laser.doProcessSimple(scan):
-                    built = self._build(scan)
-                    with self._lock:
-                        self._scan = built
-                time.sleep(max(0.0, period - (time.monotonic() - started)))
+            self._configure(ydlidar, laser, port)
+            if not laser.initialize() or self._stop.is_set() or not laser.turnOn():
+                return
+            try:
+                self._read_scans(laser, ydlidar.LaserScan())
+            finally:
+                laser.turnOff()
         finally:
-            laser.turnOff()
             laser.disconnecting()
+
+    def _read_scans(self, laser, scan) -> None:
+        period = 1.0 / float(self._cfg["scan_hz"])
+        last_success = time.monotonic()
+        while not self._stop.is_set():
+            started = time.monotonic()
+            if laser.doProcessSimple(scan):
+                built = self._build(scan)
+                with self._lock:
+                    self._scan = built
+                last_success = time.monotonic()
+            elif time.monotonic() - last_success >= max(3.0, 3 * period):
+                LOGGER.warning("lidar stopped returning scans, reconnecting")
+                return
+            self._stop.wait(max(0.0, period - (time.monotonic() - started)))
 
     def _configure(self, ydlidar, laser, port: str) -> None:
         cfg = self._cfg

@@ -1,6 +1,7 @@
 import time
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 
@@ -64,37 +65,45 @@ def test_camera_start_skips_run_when_disconnected(monkeypatch):
     assert camera.check() is False
 
 
-def test_lidar_run_returns_when_the_device_does_not_start(monkeypatch):
+def test_lidar_rediscovers_port_after_failed_start(monkeypatch):
     lidar = Lidar(CFG["lidar"])
-    monkeypatch.setattr(Lidar, "_configure", lambda *_args: None)
+    sdk = Mock()
+    sdk.lidarPortList.side_effect = [{}, {"ydlidar1": "/dev/ttyUSB0"}]
+    missing, attached = Mock(), Mock()
+    missing.initialize.return_value = False
+    sdk.CYdLidar.side_effect = [missing, attached]
+    monkeypatch.setitem(__import__("sys").modules, "ydlidar", sdk)
+    monkeypatch.setattr(lidar, "_configure", Mock())
+    monkeypatch.setattr(lidar._stop, "wait", Mock(return_value=False))
+    sample = _scan(time.monotonic_ns())
 
-    class _Laser:
-        def initialize(self) -> bool:
-            return False
+    def read_scan(scan):
+        lidar._stop.set()
+        return True
 
-        def turnOn(self) -> bool:
-            raise AssertionError("turnOn")
-
-        def disconnecting(self) -> None:
-            return None
-
-    class _Ydlidar:
-        @staticmethod
-        def os_init() -> None:
-            return None
-
-        @staticmethod
-        def lidarPortList() -> dict:
-            return {}
-
-        @staticmethod
-        def CYdLidar() -> _Laser:
-            return _Laser()
-
-    monkeypatch.setitem(__import__("sys").modules, "ydlidar", _Ydlidar)
+    attached.doProcessSimple.side_effect = read_scan
+    monkeypatch.setattr(lidar, "_build", lambda scan: sample)
     lidar._run()
-    assert lidar._scan is None
-    assert lidar.check() is False
+
+    missing.turnOn.assert_not_called()
+    missing.disconnecting.assert_called_once()
+    lidar._configure.assert_called_with(sdk, attached, "/dev/ttyUSB0")
+    assert lidar.latest() is sample
+    attached.turnOff.assert_called_once()
+    attached.disconnecting.assert_called_once()
+
+
+def test_lidar_releases_stalled_device(monkeypatch):
+    lidar = Lidar(CFG["lidar"])
+    sdk = Mock()
+    sdk.lidarPortList.return_value = {"ydlidar1": "/dev/ttyUSB0"}
+    laser = sdk.CYdLidar.return_value
+    laser.doProcessSimple.return_value = False
+    monkeypatch.setattr(lidar, "_configure", Mock())
+    monkeypatch.setattr(time, "monotonic", Mock(side_effect=[0.0, 0.0, 4.0]))
+    lidar._capture(sdk)
+    laser.turnOff.assert_called_once()
+    laser.disconnecting.assert_called_once()
 
 
 def test_camera_check_follows_frame_age():
