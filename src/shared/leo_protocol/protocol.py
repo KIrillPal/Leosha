@@ -39,6 +39,7 @@ class Command:
     steering_rad: float
     head_pan_deg: float
     head_tilt_deg: float
+    calibration: dict | None = None
 
 
 @dataclass
@@ -72,6 +73,7 @@ class Telemetry:
     fps_telemetry: float
     ground_truth: tuple[float, float, float] | None
     modules: dict[str, bool] = field(default_factory=dict)
+    calibration_feedback: dict | None = None
 
 
 def pack_hello(hello: Hello) -> bytes:
@@ -136,6 +138,7 @@ def pack_error(message: str) -> bytes:
 def pack_command(command: Command) -> bytes:
     return msgpack.packb(
         {
+            "calibration": command.calibration,
             "seq": int(command.seq),
             "server_time_ns": int(command.server_time_ns),
             "speed_mps": float(command.speed_mps),
@@ -150,6 +153,7 @@ def pack_command(command: Command) -> bytes:
 def unpack_command(payload: bytes) -> Command:
     data = msgpack.unpackb(payload, raw=False)
     return Command(
+        calibration=data.get("calibration"),
         seq=int(data["seq"]),
         server_time_ns=int(data["server_time_ns"]),
         speed_mps=float(data["speed_mps"]),
@@ -196,6 +200,7 @@ def pack_telemetry(packet: Telemetry) -> tuple[bytes, bytes]:
         "fps_telemetry": float(packet.fps_telemetry),
         "ground_truth": truth,
         "jpeg_bytes": len(packet.jpeg),
+        "calibration_feedback": packet.calibration_feedback,
         "modules": {str(name): bool(ok) for name, ok in packet.modules.items()},
     }
     return msgpack.packb(header, **_PACK), bytes(packet.jpeg)
@@ -242,6 +247,7 @@ def unpack_telemetry(header: bytes, jpeg: bytes) -> Telemetry:
         fps_lidar=float(data["fps_lidar"]),
         fps_telemetry=float(data["fps_telemetry"]),
         ground_truth=ground,
+        calibration_feedback=data.get("calibration_feedback"),
         modules=_modules_from(data.get("modules")),
     )
 

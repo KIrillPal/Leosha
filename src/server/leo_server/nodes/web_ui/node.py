@@ -36,7 +36,7 @@ class WebUi(Node):
 
         self._set_param_type = SetParameters
         self._mode_client = self.create_client(SetParameters, "/mode_manager/set_parameters")
-        self.create_subscription(String, "/leo/mode", self._on_mode, 10)
+        self.create_subscription(String, "/leo/mode", self._on_mode, _LATCHED)
         self.create_subscription(String, "/leo/robot_ip", self._on_robot_ip, _LATCHED)
         self.create_subscription(String, "/robot/status", self._on_robot_status, 10)
         self.create_subscription(String, "/leo/ui", self._on_ui, 10)
@@ -45,7 +45,12 @@ class WebUi(Node):
         self.create_subscription(LaserScan, "/scan", self._on_scan, 10)
         self.create_subscription(OccupancyGrid, "/map", self._on_map, 10)
         self.create_timer(1.0, self._heartbeat.tick)
-        app = create_app(self._state, self._publish)
+        from leo_server.nodes.web_ui.calibration import Calibration
+        calibration = Calibration(config.path, self._state)
+        control = self.create_publisher(String, "/leo/calibration/control", 1)
+        self.create_subscription(String, "/leo/calibration/feedback", calibration.receive, 1)
+        self.create_timer(0.05, lambda: calibration.tick(control))
+        app = create_app(self._state, self._publish, calibration)
         thread = threading.Thread(
             target=lambda: app.run(host=config.web_ui["host"], port=int(config.web_ui["port"]), threaded=True, use_reloader=False),
             name="web",

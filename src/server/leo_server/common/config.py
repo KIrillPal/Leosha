@@ -102,7 +102,10 @@ def _calibration(value, path: str) -> dict:
         "head_tilt_min_deg": _FLOAT,
         "head_tilt_max_deg": _FLOAT,
     }
-    parsed = _section(_mapping(value, path), spec, path)
+    for key in ("head_speed_deg_s", "wheel_center_v", "wheel_left_v", "wheel_right_v"):
+        if key in _mapping(value, path):
+            spec[key] = _FLOAT
+    parsed = _section(value, spec, path)
     if len(parsed["speed_mps"]) != len(parsed["speed_throttle"]):
         raise ConfigError(f"{path} speed_mps and speed_throttle must have the same length")
     return parsed

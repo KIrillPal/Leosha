@@ -50,6 +50,12 @@ class RobotBridge(Node):
     def __init__(self, config, server_ip: str = "") -> None:
         super().__init__("robot_bridge")
         self._config = config
+        self._preview = None
+        self._reported_head = None
+        self._expires = 0.0
+        self._saved = None
+        self._feedback = self.create_publisher(String, "/leo/calibration/feedback", 1)
+        self.create_subscription(String, "/leo/calibration/control", self._calibrate, 1)
         ports = config.network
         self._link = ServerLink(
             ports["bind_address"],
@@ -127,15 +133,31 @@ class RobotBridge(Node):
         self._link.set_robot_ip(message.data.strip())
         self._publish_robot_ip()
 
+    def _calibrate(self, message):
+        data = json.loads(message.data)
+        self._preview = data["preview"]
+        self._expires = data["expires"]
+        if self._preview and not self._preview.get("pulse"):
+            self._expires += 1.0
+        if data.get("saved"):
+            self._saved = data["saved"]
+            self._config.client["calibration"].update(self._saved)
+
     def _send_command(self) -> None:
+        preview = self._preview if time.monotonic() < self._expires else None
+        # On command timeout older clients fall back to these regular setpoints.
+        pan, tilt = self._pan_deg, self._tilt_deg
+        if preview and self._reported_head is not None:
+            pan, tilt = self._reported_head
         self._seq += 1
         command = Command(
             seq=self._seq,
             server_time_ns=self.get_clock().now().nanoseconds,
-            speed_mps=self._speed,
-            steering_rad=self._steer,
-            head_pan_deg=self._pan_deg,
-            head_tilt_deg=self._tilt_deg,
+            calibration={"preview": preview, "saved": self._saved},
+            speed_mps=0.0 if preview else self._speed,
+            steering_rad=0.0 if preview else self._steer,
+            head_pan_deg=pan,
+            head_tilt_deg=tilt,
         )
         try:
             self._link.send_command(command)
@@ -164,7 +186,9 @@ class RobotBridge(Node):
             "lidar": packet.fps_lidar,
             "telemetry": packet.fps_telemetry,
         }
+        self._reported_head = (packet.head_pan_deg, packet.head_tilt_deg)
         self._modules = dict(packet.modules)
+        self._feedback.publish(String(data=json.dumps(packet.calibration_feedback)))
         self._publish_applied(packet)
         self._publish_joints(packet)
         self._publish_scan(packet, ros_now)

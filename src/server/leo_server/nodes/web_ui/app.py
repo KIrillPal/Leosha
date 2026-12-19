@@ -56,7 +56,7 @@ def ordered_modules(modules: dict) -> list[dict]:
     return [{"name": name, "ok": ok} for name, ok in rows]
 
 
-def create_app(state, publish) -> Flask:
+def create_app(state, publish, calibration=None) -> Flask:
     app = Flask(__name__, template_folder="templates")
 
     @app.context_processor
@@ -77,6 +77,22 @@ def create_app(state, publish) -> Flask:
             modules=payload["modules"],
         )
 
+    @app.get("/calibration")
+    def calibration_page():
+        return render_template("calibration.html")
+
+    @app.post("/api/calibration")
+    def calibration_action():
+        if not request.is_json or request.headers.get("X-Leo-Calibration") != "1":
+            return jsonify(error="Use the Calibration tab."), 403
+        try:
+            return jsonify(calibration.action(request.get_json()))
+        except (ValueError, KeyError, TypeError) as exc:
+            return jsonify(error=str(exc)), 400
+        except OSError:
+            app.logger.exception("Calibration configuration error")
+            return jsonify(error="Could not read or save robot.yaml."), 500
+
     @app.get("/teleop")
     def teleop():
         return render_template("teleop.html")
@@ -95,6 +111,8 @@ def create_app(state, publish) -> Flask:
 
     @app.post("/api/mode")
     def set_mode():
+        if calibration and calibration.busy():
+            return jsonify(error="Finish calibration first."), 409
         mode = request.json["mode"]
         publish("mode", mode)
         return jsonify({"mode": mode})

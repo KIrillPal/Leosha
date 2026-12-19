@@ -191,6 +191,8 @@ class Session:
         self._link = link
         self._cfg = client_cfg
         self._cal = client_cfg["calibration"]
+        from leo_client.hardware.bench import Bench
+        self._bench = Bench(self._cal, servos, route is None)
         self._camera = camera
         self._lidar = lidar
         self._servos = servos
@@ -249,6 +251,7 @@ class Session:
                 telemetry_thread.join(timeout=1.0)
             if interrupted:
                 console.write(console.parking_line())
+            self._bench.close()
             self._servos.close()
             self._camera.close()
             self._lidar.close()
@@ -256,12 +259,11 @@ class Session:
 
     def _command_loop(self) -> None:
         period = 1.0 / float(self._cfg["command_hz"])
-        neutral = throttle_from_speed(0.0, self._cal)
         while not self._stop.is_set():
             started = time.monotonic()
             command = self._link.poll_command()
             self._watch_link(command)
-            self._apply(command, period, neutral)
+            self._apply(command, period, throttle_from_speed(0.0, self._cal))
             self._loop_rate.tick()
             time.sleep(max(0.0, period - (time.monotonic() - started)))
 
@@ -291,6 +293,9 @@ class Session:
             self._command_steer = command.steering_rad
             self._held_pan = command.head_pan_deg
             self._held_tilt = command.head_tilt_deg
+        if self._bench.handle(command, dt):
+            self._applied_speed = self._applied_steer = 0.0
+            return
         if self._route is None and not self._have_command:
             self._servos.apply(neutral, 0.0, pan_servo_deg(0.0, self._cal), tilt_servo_deg(0.0, self._cal))
             return
@@ -315,8 +320,8 @@ class Session:
         self._servos.apply(
             throttle_from_speed(speed, self._cal),
             steer_throttle,
-            pan_servo_deg(pan, self._cal),
-            tilt_servo_deg(tilt, self._cal),
+            self._bench.limit(self._servos.pan_servo_deg, pan_servo_deg(pan, self._cal), dt),
+            self._bench.limit(self._servos.tilt_servo_deg, tilt_servo_deg(tilt, self._cal), dt),
         )
 
     def _report_modules(self) -> None:
@@ -429,6 +434,7 @@ class Session:
             fps_lidar=self._lidar_rate.value,
             fps_telemetry=self._telemetry_rate.tick(),
             ground_truth=truth,
+            calibration_feedback=self._bench.feedback(),
             modules=dict(self._modules),
         )
         try:

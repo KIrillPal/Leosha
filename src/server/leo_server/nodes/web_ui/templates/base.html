@@ -37,6 +37,7 @@
   <a class="tab {% if active_tab == 'lidar' %}active{% endif %}" href="/lidar">LiDAR</a>
   <a class="tab {% if active_tab == 'slam' %}active{% endif %}" href="/slam">SLAM</a>
   <a class="tab {% if active_tab == 'network' %}active{% endif %}" href="/network">Network</a>
+  <a class="tab {% if active_tab == 'calibration' %}active{% endif %}" href="/calibration">Calibration</a>
   <a class="tab" href="http://{{ request.host.split(':')[0] }}:{{ monitor_port }}/" target="_blank">Node graph</a>
 </div>
 <div class="content">{% block body %}{% endblock %}</div>

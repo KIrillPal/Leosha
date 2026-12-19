@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block body %}
+<style>
+  .bench {max-width:820px;margin:12px auto}
+  .bench header,.bench footer,.bench .actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .bench header,.bench footer {justify-content:space-between}
+  .bench nav {display:flex;gap:8px;margin:20px 0}
+  .bench nav span {flex:1;padding:10px 0;border-bottom:3px solid #d5dbe5;color:#596475}
+  .bench nav .current {color:#1d4ed8;border-color:#2563eb;font-weight:bold}
+  .bench nav .complete {border-color:#15803d}
+  .bench .field {display:grid;grid-template-columns:1fr 112px 132px;gap:12px;align-items:center;border-top:1px solid #e5e7eb;padding:12px 0}
+  .bench input {width:100%;box-sizing:border-box;font-variant-numeric:tabular-nums}
+  .bench small {display:block;color:#546278;font-weight:400;margin-top:4px}
+  .bench p,dialog p {line-height:1.55}
+  .bench button:disabled {opacity:.48;cursor:default}
+  .bench .stop {background:#ae2929}
+  .bench output {display:block;font:600 36px monospace;margin:18px 0}
+  .bench progress {width:100%;accent-color:#2563eb}
+  .bench footer {padding-top:16px;border-top:1px solid #e5e7eb}
+  #notice {max-width:min(420px,80vw);border:0;border-radius:14px;padding:24px;color:#172135}
+  #notice::backdrop {background:#0f172a99}
+  #message {min-height:1.3em}
+  @media(max-width:580px){.bench .field{grid-template-columns:1fr 130px}.bench .field label{grid-column:1/-1}}
+</style>
+<dialog id="notice" aria-labelledby="warning">
+  <h2 id="warning">Start robot calibration?</h2>
+  <p>Leo will switch to Teleoperation and restore the previous mode when calibration ends. Try moves the head or runs the drive motor for one second. Lift the drive wheels off the ground, secure the robot and keep hands clear of moving parts.</p>
+  <p>Move the steering by hand only during the Wheels step. Set saves each completed stage to robot.yaml.</p>
+  <button class="secondary" id="decline">Cancel</button>
+  <button id="agree">I understand, start</button>
+  <p id="reason" class="status-bad" role="alert"></p>
+</dialog>
+<section class="bench" hidden id="bench">
+  <header><h1>Calibration</h1><strong id="link"></strong></header>
+  <nav><span>Head</span><span>Wheels</span><span>Motor</span></nav>
+  <div class="card">
+    <h2 id="title"></h2>
+    <p id="guide" class="hint"></p>
+    <div id="fields"></div>
+    <p role="status" id="message"></p>
+    <footer>
+      <button id="cancel" class="secondary">Exit calibration</button>
+      <div class="actions"><button id="stop" class="stop">Stop test</button><button id="set">Set</button></div>
+    </footer>
+  </div>
+</section>
+<script>
+const el = id => document.getElementById(id);
+let token = null, stage = -1, point = 0, pending = false, polling = false, revision = 0;
+const wheelNames = ['Straight ahead', 'Left limit', 'Right limit'];
+const message = (text, error=false) => {
+  el('message').textContent = text;
+  el('message').className = error ? 'status-bad' : 'hint';
+};
+function values() {
+  return Object.fromEntries([...el('fields').querySelectorAll('input')].map(i => [i.id, i.valueAsNumber]));
+}
+function render(data) {
+  stage = data.stage;
+  point = Object.keys(data.points).length;
+  document.querySelectorAll('.bench nav span').forEach((tab,i) =>
+    tab.className = i === stage ? 'current' : i < stage ? 'complete' : '');
+  el('title').textContent = ['Head position and speed', wheelNames[point], 'Drive motor'][stage];
+  el('guide').textContent = [
+    'Use absolute servo angles. Upper < vertical center < lower. Right < horizontal center < left. Try holds the selected angle. Test speed between center and the left limit.',
+    'Move the wheels by hand to the indicated position. Hold still and press Set. All three readings are saved together.',
+    'Throttle ranges from −1 to 1. Try runs for one second, then returns to the saved neutral. Keep the drive wheels raised.'
+  ][stage];
+  el('fields').replaceChildren();
+  el('stop').hidden = stage === 1;
+  if (stage === 1) {
+    el('fields').innerHTML = '<output id="volts"></output><progress id="meter" max="3.3"></progress><p id="captures"></p>';
+    el('captures').textContent = Object.values(data.points).map((v,i)=>wheelNames[i]+' '+v.toFixed(3)+' V').join(' · ');
+    return;
+  }
+  for (const [key,label,min,max,value] of (stage === 0 ? data.spec.slice(0,7) : data.spec.slice(7))) {
+    const row = document.createElement('div');
+    row.className = 'field';
+    const unit = stage === 2 ? 'throttle' : key === 'rate' ? '°/s' : '°';
+    row.innerHTML = '<label></label><input type="number" step="any" required><div class="actions"><button class="secondary">Reset</button><button class="try">Try</button></div>';
+    const input = row.querySelector('input'), name = row.querySelector('label');
+    Object.assign(input,{id:key,min,max,value});
+    name.htmlFor = key;
+    name.textContent = label;
+    const hint = document.createElement('small');
+    hint.textContent = min+' to '+max+' '+unit;
+    name.append(hint);
+    row.querySelector('.secondary').onclick = () => { input.value = value; send('reset'); };
+    row.querySelector('.try').onclick = () => send('try',key);
+    el('fields').append(row);
+  }
+}
+function update(data) {
+  if (data.done) {
+    token = null;
+    el('fields').replaceChildren();
+    el('title').textContent = 'Calibration saved';
+    el('guide').textContent = 'Head, wheel and motor settings are saved in robot.yaml. Returning to the previous mode.';
+    el('link').textContent = '';
+    el('set').hidden = el('stop').hidden = true;
+    document.querySelectorAll('.bench nav span').forEach(tab=>tab.className='complete');
+    el('cancel').textContent = 'Return to settings';
+    message('');
+    return;
+  }
+  if (data.stage !== stage || data.stage === 1 && Object.keys(data.points).length !== point) render(data);
+  el('link').textContent = data.ready ? (data.moving ? 'Motor test running' : 'Robot ready') : data.waiting;
+  el('link').className = data.ready ? 'status-ok' : 'status-bad';
+  if (stage === 1) {
+    el('volts').textContent = data.voltage == null ? 'Waiting for A0' : data.voltage.toFixed(3)+' V';
+    el('meter').value = data.voltage ?? 0;
+  }
+  document.querySelectorAll('.bench .try').forEach(b=>b.disabled = data.moving);
+  el('set').disabled = !data.ready || data.moving || (stage===1 && data.voltage==null);
+}
+function reconnect(data) {
+  token = null;
+  stage = -1;
+  el('bench').hidden = true;
+  el('reason').textContent = data.error;
+  if (!el('notice').open) el('notice').showModal();
+}
+function requestAction(op,key,keepalive=false) {
+  return fetch('/api/calibration',{method:'POST',keepalive,signal:AbortSignal.timeout(2000),
+    headers:{'Content-Type':'application/json','X-Leo-Calibration':'1'},
+    body:JSON.stringify({op,key,token,stage,point,values:values()})}).then(r=>r.json());
+}
+async function send(op,key) {
+  if (pending && !['reset','cancel'].includes(op)) return;
+  if (['try','set'].includes(op)) {
+    for (const input of document.querySelectorAll('#fields input')) if (!input.reportValidity()) return;
+  }
+  const current = ++revision;
+  pending = true;
+  try {
+    const data = await requestAction(op,key);
+    if (current !== revision) return;
+    if (data.expired) return reconnect(data);
+    if (data.error) throw Error(data.error);
+    if (op === 'cancel') {token=null; location.href='/'; return;}
+    if (op === 'begin') {
+      token = data.token;
+      el('notice').close();
+      el('bench').hidden = false;
+    }
+    message(op === 'try' ? (stage === 0 ? 'Holding target until the next adjustment, reset or exit.' : 'Motor test requested.') : op === 'set' ? 'Reading accepted.' : '');
+    update(data);
+  } catch(e) {
+    if (current !== revision) return;
+    if (!token) el('reason').textContent = e.message;
+    else message(e.message,true);
+  } finally {if (current === revision) pending=false;}
+}
+setInterval(async()=>{
+  if (!token || pending || polling) return;
+  const current = revision;
+  polling = true;
+  try {
+    const data = await requestAction('poll');
+    if (current !== revision) return;
+    if (data.expired) return reconnect(data);
+    if (data.error) throw Error(data.error);
+    if (token && !pending && data.stage===stage && Object.keys(data.points).length>=point) update(data);
+  } catch(e) {
+    if (current !== revision) return;
+    el('link').textContent='Connection lost. Reconnecting…';
+    el('link').className='status-bad';
+    el('set').disabled=true;
+  } finally {polling=false;}
+},150);
+el('notice').oncancel = el('decline').onclick = ()=>location.href='/';
+el('agree').onclick = ()=>send('begin');
+el('cancel').onclick = ()=>token ? send('cancel') : location.href='/';
+el('stop').onclick = ()=>send('reset');
+el('set').onclick = ()=>send('set');
+window.addEventListener('pagehide',()=>{if(token) requestAction('cancel',null,true);});
+el('notice').showModal();
+</script>
+{% endblock %}

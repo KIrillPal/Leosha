@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import time
 
 import rclpy
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState, LaserScan
 from std_msgs.msg import String
@@ -51,16 +53,40 @@ class ModeManager(Node):
         self.create_subscription(String, "/vision/persons", self._on_persons, 10)
         self.create_subscription(LaserScan, "/scan", self._on_scan, 10)
         self.create_subscription(JointState, "/joint_states", self._on_joints, 10)
+        self._previous_mode = None
+        self._calibration_until = 0.0
+        self.create_subscription(String, "/leo/calibration/control", self._calibrate, 1)
         self.declare_parameter("mode", "pause")
         self.add_on_set_parameters_callback(self._on_param)
         period = 1.0 / float(config.modes["tick_hz"])
         self.create_timer(period, self._tick)
         self._publish_mode()
 
+    def _calibrate(self, message):
+        data = json.loads(message.data)
+        saved = data.get("saved")
+        if saved:
+            self._config.client["calibration"].update(saved)
+        if not data["active"]:
+            self._restore_mode()
+        elif data["expires"] > time.monotonic():
+            self._calibration_until = data["expires"] + 1.0
+            if self._previous_mode is None:
+                self._previous_mode = self._controller.mode
+                self.set_parameters([Parameter("mode", value="teleoperation")])
+
+    def _restore_mode(self):
+        if self._previous_mode is not None:
+            previous = self._previous_mode
+            self._previous_mode = None
+            self.set_parameters([Parameter("mode", value=previous)])
+
     def _on_param(self, params) -> SetParametersResult:
         for param in params:
             if param.name != "mode":
                 continue
+            if self._previous_mode is not None and param.value != "teleoperation":
+                return SetParametersResult(successful=False, reason="Calibration is active")
             try:
                 self._switch(str(param.value))
             except ValueError as exc:
@@ -86,6 +112,8 @@ class ModeManager(Node):
         self._mode_pub.publish(message)
 
     def _on_input(self, message: String) -> None:
+        if self._previous_mode is not None:
+            return
         try:
             payload = json.loads(message.data)
         except json.JSONDecodeError:
@@ -125,6 +153,8 @@ class ModeManager(Node):
             self._controller.set_measured_joints(pan, tilt)
 
     def _tick(self) -> None:
+        if self._previous_mode is not None and time.monotonic() >= self._calibration_until:
+            self._restore_mode()
         now_msg = self.get_clock().now()
         dt = (now_msg - self._last_tick).nanoseconds / 1e9
         self._last_tick = now_msg
