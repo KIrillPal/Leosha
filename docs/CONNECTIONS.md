@@ -60,3 +60,43 @@ acknowledges the test ID. The server stores only the latest report in
 /opt/leo/data/connections-try.json. If the original network cannot be restored,
 the report can be delivered only when a route to the server is available again.
 This action is separate from Connect, which keeps a successfully confirmed switch.
+
+## Automatic recovery
+
+The independent leo-network-recovery system service starts at boot as KIR.
+It checks the paired Leo HTTP endpoint over NetBird every two seconds with a
+fresh request ID. It cannot consume operator commands. It checks server reachability
+even when the robot client is stopped. A healthy API does not guarantee healthy
+robot telemetry. Missing credentials and explicit authentication failures require
+repairing the pairing and do not trigger switching.
+
+After 60 seconds of lost contact the service cycles through recently visible,
+compatible saved profiles on the selected adapter, including profiles saved with
+autoconnect off. Creating a saved profile makes it eligible for recovery. Each
+accepted activation gets 60 seconds including association, DHCP and tunnel setup.
+The least recently attempted alternative wins, with signal strength breaking ties.
+When no alternative is visible the service keeps probing and requesting scans.
+It never disconnects the current network just to start a scan.
+
+Manual switches, automatic rollback and individual successful probes cannot reset
+the outage timer. Successful replies defer the next switch while they continue.
+Only more than ten seconds of uninterrupted success on the same connection end
+recovery. Another failed probe resumes the original schedule. A healthy service
+continues monitoring. An outage of the server itself can also cause Wi-Fi rotation.
+
+Install after configuring the paired client and sudo helper described above.
+Run from the repository root on the Pi.
+
+```sh
+sudo install -o root -g root -m 0755 src/client/leo_client/network_manager.py /usr/local/lib/leo-network-manager.py
+sudo install -d -o root -g root -m 0755 /usr/local/lib/leo-recovery
+sudo install -o root -g root -m 0644 src/client/leo_client/connections.py src/client/leo_client/network_recovery.py /usr/local/lib/leo-recovery/
+sudo install -o root -g root -m 0644 tools/leo-network-recovery.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now leo-network-recovery.service
+systemctl status leo-network-recovery.service
+journalctl -u leo-network-recovery.service -n 40
+```
+
+After updating installed files, restart only leo-network-recovery.service. Systemd
+restarts the daemon on exit and watches for a stalled loop with a 60-second watchdog.

@@ -1,0 +1,18 @@
+[Unit]
+Description=Leo Wi-Fi recovery via the paired server
+Wants=NetworkManager.service netbird.service
+After=NetworkManager.service netbird.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=KIR
+ExecStart=/usr/bin/python3 -I /usr/local/lib/leo-recovery/network_recovery.py
+Restart=always
+RestartSec=3
+WatchdogSec=60
+TimeoutStopSec=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

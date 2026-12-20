@@ -149,11 +149,19 @@ class Manager:
             prior = next(p for p, d in self.profiles() if d["connection"]["uuid"] == cmd["previous"])
             self.manager.ActivateConnection(prior, path, self.dbus.ObjectPath("/"))
             return {}
-        if action in ("connect", "try"):
+        if action in ("connect", "try", "recover"):
             state = self.snapshot()
             target = self.targets.get(cmd["uuid"])
             if not target:
                 raise ValueError("Network not confirmed")
+            if action == "recover":
+                # The independent recovery loop owns the deadline. A checkpoint
+                # here would undo a working connection after the minute expires.
+                active = next((p["uuid"] for p in state["profiles"] if p["connected"]), None)
+                if state["adapter"] != cmd["adapter"] or active != cmd["current"]:
+                    raise ValueError("Wi-Fi state changed")
+                self.manager.ActivateConnection(*target)
+                return {}
             trial = action == "try"
             if trial:
                 if not any(row["connected"] and row["uuid"] == cmd["previous"]

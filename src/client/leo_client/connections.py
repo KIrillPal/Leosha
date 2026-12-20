@@ -54,11 +54,20 @@ def exchange(cfg, payload, probe=False):
         conn.request("POST", endpoint, json.dumps(payload),
                      {"Content-Type":"application/json","X-Leo-Agent":cfg["token"]})
         response = conn.getresponse()
+        if response.status in (401, 403):
+            raise PermissionError("Check Leo pairing")
         if response.status != 200:
             raise RuntimeError("Server unavailable")
         return json.loads(response.read(4096))
     finally:
         conn.close()
+
+
+def probe(cfg, ident):
+    ips = addresses(cfg["server"])
+    if ips["netbird"] != cfg["robot"]:
+        return False
+    return exchange(cfg, {"id":ident}, probe=True).get("id") == ident
 
 
 class Worker:
@@ -73,10 +82,7 @@ class Worker:
         self.trial = Trial(CONFIG.parent / "pending-try.json", nm, self.probe)
 
     def probe(self, ident):
-        ips = addresses(self.cfg["server"])
-        if ips["netbird"] != self.cfg["robot"]:
-            return False
-        return exchange(self.cfg, {"id":ident}, probe=True).get("id") == ident
+        return probe(self.cfg, ident)
 
     def step(self):
         ips = addresses(self.cfg["server"])
