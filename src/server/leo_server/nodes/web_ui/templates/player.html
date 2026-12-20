@@ -1,0 +1,122 @@
+<style>
+#player{background:#15243c;color:white;padding:10px 16px;font-size:13px;font-variant-numeric:tabular-nums}
+#player .line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#player .line+.line{margin-top:8px;color:#bfd0e9}
+#player .badge{color:#7eead9;font-weight:bold;letter-spacing:1px}
+#player strong{overflow-wrap:anywhere}
+#player #seek{flex:1;min-width:120px;padding:0;accent-color:#5eead4}
+#player select,#player button{padding:5px 9px;font-size:13px}
+#player select{max-width:180px}
+#player #connection{color:#fde68a}
+.teleop-root{max-height:calc(100vh - 260px);min-height:320px}
+.content button:disabled{opacity:.55;cursor:default}
+</style>
+<section id="player">
+ <div class="line"><span class="badge">REPLAY · READ ONLY</span><strong>{{replay.description}}</strong>
+ {% if replay.state != 'complete' %}<span>{{replay.state|upper}} {{replay.reason}}</span>{% endif %}
+ <span id="connection"></span><span id="lastIssue"></span></div>
+ <div class="line">
+ <button id="playbackToggle">Pause</button>
+ <span id="elapsed"></span><input id="seek" type="range" min="0" max="{{replay.duration}}" step="0.001" value="0" aria-label="Replay position">
+ <span id="duration"></span>
+ <select id="playRate" aria-label="Speed">{% for factor in [0.1,0.25,0.5,1,2,4] %}<option value="{{factor}}" {% if factor==1 %}selected{% endif %}>{{factor}}×</option>{% endfor %}</select>
+ <select id="markers" aria-label="Jump to event"><option value="">Jump to event</option></select>
+ <span id="applied"></span>
+ </div>
+</section>
+<script>
+(()=>{
+ const root={{ replay_base|tojson }}, total={{replay.duration|tojson}}, el=id=>document.getElementById(id);
+ const rawFetch=window.fetch.bind(window), query=new URLSearchParams(location.search);
+ const seek=el('seek'), toggle=el('playbackToggle'), rate=el('playRate'), markers=el('markers');
+ const fmt=t=>Math.floor(t/60)+':'+(t%60).toFixed(3).padStart(6,'0');
+ let position=Math.max(0,Math.min(total,Number(query.get('at'))||0)), running=query.get('play')!=='0', epoch=performance.now();
+ rate.value=query.get('rate')||'1'; if(!rate.value)rate.value='1';
+ let speed=Number(rate.value), generation=0;
+ function now(){return Math.min(total,position+(running?(performance.now()-epoch)*speed/1000:0))}
+ function set(t,play){
+    position=Math.max(0,Math.min(total,t));epoch=performance.now();running=play;
+    toggle.textContent=running?'Pause':position>=total?'Restart':'Play';
+ }
+ function jump(t){
+    generation++;set(t,false);
+    window.dispatchEvent(new Event('replayseek'));
+ }
+ window.replayClock={now,jump,root};
+ window.fetch=(input,options={})=>{
+    const url=new URL(input,location.href);
+    if(url.origin!==location.origin || !url.pathname.startsWith(root+'/api/') || (options.method||'GET')!=='GET')
+        return Promise.reject(Error('Read-only replay'));
+    url.searchParams.set('at',now().toFixed(9));
+    return rawFetch(url,{...options,cache:'no-store'});
+ };
+ document.addEventListener('click',e=>{
+    const a=e.target.closest('a');
+    if(a && a.pathname.startsWith(root+'/')){
+        a.search='?at='+now()+'&play='+Number(running)+'&rate='+speed;
+    }
+ },true);
+ const api=name=>fetch(root+'/api/'+name).then(r=>{if(!r.ok)throw Error();return r.json()});
+ toggle.onclick=()=>{if(now()>=total){jump(0);set(0,true)}else set(now(),!running)};
+ seek.oninput=()=>jump(seek.valueAsNumber);
+ rate.onchange=()=>{set(now(),running);speed=Number(rate.value)};
+ el('duration').textContent=fmt(total);
+ set(position,running);
+ function paint(){
+    if(running && now()>=total)set(total,false);
+    seek.value=now();el('elapsed').textContent=fmt(now());
+    requestAnimationFrame(paint);
+ }
+ paint();
+ api('markers').then(rows=>rows.forEach(r=>markers.add(new Option(fmt(r.time)+' · '+r.kind,r.time))));
+ markers.onchange=()=>{if(markers.value!=='')jump(Number(markers.value));markers.value=''};
+ document.addEventListener('DOMContentLoaded',()=>{
+    for(const node of document.querySelectorAll('#modes button,#ip,#trackingBtn,#exposure,#gain,#settings button,#settings input,.content [onclick]'))node.disabled=true;
+    const frame=el('videoFeed');
+    if(frame){
+      let last=-1;
+      async function render(){
+        const t=now(), seq=generation;
+        try{
+          if(last!==t){
+            const r=await rawFetch(root+'/api/frame?at='+t,{cache:'no-store'});
+            const blob=await r.blob();
+            if(seq===generation){
+              const prev=frame.src;
+              if(blob.size)frame.src=URL.createObjectURL(blob);else frame.removeAttribute('src');
+              if(prev.startsWith('blob:'))URL.revokeObjectURL(prev);
+              last=t;
+            }
+          }
+        }finally{setTimeout(render,35)}
+      }
+      render();
+    }
+    const num=x=>Number.isFinite(x)?x.toFixed(2):'—';
+    async function refresh(){
+      try{
+        const gen=generation,data=await api('summary'),cmd=data.command, act=data.applied;
+        if(gen!==generation){setTimeout(refresh,0);return}
+        const age=data.age;
+        el('connection').textContent=data.status.robot_status+' · '+(age==null?'No RX':age>.25?'Last RX '+age.toFixed(2)+' s ago':Math.round(age*1000)+' ms since RX');
+        el('applied').textContent='TX #'+(cmd.seq??'—')+' · '+num(cmd.speed_mps)+' m/s   |   Last applied #'+(act?.diagnostics?.command_seq??'—')+' · '+num(act?.speed)+' m/s';
+        el('lastIssue').textContent=data.error?'Last issue at '+fmt(data.error[0]):'';
+        if(frame){
+            frame.style.opacity=age==null||age>.5?'.55':'1';
+            const keys=data.keys?JSON.parse(data.keys):{};
+            for(const k of ['w','a','s','d','shift'])paintKey(k,age!=null&&age<.25&&!!keys[k]);
+            if(data.controls){
+              el('gain').value=data.controls.analogue_gain;
+              el('exposure').value=data.controls.exposure_time/1000;
+              showCameraValues();
+            }
+            el('controlStatus').textContent='Recorded · '+(keys.enabled || keys.tracking?'Enabled':'Disabled');
+        }
+        window.dispatchEvent(new CustomEvent('replaystate',{detail:data}));
+      }catch{el('connection').textContent='Replay unavailable';window.dispatchEvent(new Event('replayerror'))}
+      setTimeout(refresh,200);
+    }
+    refresh();
+ });
+})();
+</script>

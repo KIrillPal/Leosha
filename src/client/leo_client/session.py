@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from leo_client.link import ClientLink, local_ipv4_toward
 from leo_client.modules import CAMERA, LIDAR, MOTOR, WHEEL_SERVO, format_modules, fresh
 from leo_client.rates import Rate
 from leo_client.watchdog import Watchdog
+from leo_client.wifi import WifiSignal
 from leo_protocol.protocol import Command, Hello, Telemetry, IMU
 
 LOGGER = logging.getLogger("leo.client")
@@ -216,6 +218,9 @@ class Session:
         self._applied_speed = 0.0
         self._applied_steer = 0.0
         self._seq = 0
+        self._applied = deque(maxlen=12)
+        self._command_seq = None
+        self._wifi = WifiSignal()
         self._sent_scan_stamp = 0
         self._sent_frame_stamp = 0
         self._loop_rate = Rate()
@@ -245,6 +250,9 @@ class Session:
             self._phase.heard()
             command_thread = threading.Thread(target=self._command_loop, name="commands", daemon=True)
             telemetry_thread = threading.Thread(target=self._telemetry_loop, name="telemetry", daemon=True)
+            if sys.platform.startswith("linux") and Path("/sys/class/net").exists():
+                threading.Thread(target=self._wifi.poll, args=(self._stop,),
+                                 name="wifi-signal", daemon=True).start()
             command_thread.start()
             telemetry_thread.start()
             while not self._stop.is_set():
@@ -276,8 +284,21 @@ class Session:
             command = self._link.poll_command()
             if self._imu and command is not None:
                 self._imu.configure(command.imu_settings)
+            if command is not None and command.camera_settings and hasattr(self._camera, "configure_manual"):
+                self._camera.configure_manual(command.camera_settings)
             self._watch_link(command)
             self._apply(command, period, throttle_from_speed(0.0, self._cal))
+            # The SUB socket conflates commands. Record every actual control tick
+            # with a short overlap across telemetry packets and watchdog cuts.
+            if command is not None:
+                self._command_seq = command.seq
+            now = time.monotonic()
+            age = (now - self._last_command_at) * 1000 if self._have_command else None
+            self._applied.append([time.monotonic_ns(), self._command_seq, age,
+                                  self._applied_speed, self._applied_steer,
+                                  getattr(self._servos, "motor_throttle", None),
+                                  self._servos.pan_servo_deg, self._servos.tilt_servo_deg,
+                                  age is None or self._watchdog.drive_cut(age)])
             self._loop_rate.tick()
             time.sleep(max(0.0, period - (time.monotonic() - started)))
 
@@ -404,7 +425,7 @@ class Session:
             return False
         if not jpeg:
             return True
-        period = 1.0 / float(self._cfg["camera"]["fps"])
+        period = getattr(self._camera, "frame_period", 1.0 / float(self._cfg["camera"]["fps"]))
         return not fresh(int(frame_stamp), period)
 
     def _telemetry_loop(self) -> None:
@@ -460,6 +481,9 @@ class Session:
             fps_telemetry=self._telemetry_rate.tick(),
             ground_truth=truth,
             calibration_feedback=self._bench.feedback(),
+            diagnostics=dict(ticks=list(self._applied.copy()), command_seq=self._command_seq,
+                             wifi_dbm=self._wifi.latest(),
+                             camera_error=getattr(self._camera, "error", None)),
             modules=dict(self._modules),
         )
         try:

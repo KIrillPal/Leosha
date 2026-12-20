@@ -1,40 +1,176 @@
 {% extends "base.html" %}
 {% block body %}
-<div class="grid">
-  <div class="card">
-    <h3>Server</h3>
-    <p>System FPS <span class="metric" id="system">–</span></p>
-    <p>Command FPS <span class="metric" id="command">–</span></p>
-    <p>Latency <span class="metric" id="latency">–</span> ms</p>
+<style>
+#net{max-width:1450px;margin:auto;color:#182941;font-size:14px;font-variant-numeric:tabular-nums}
+#net .bar,#net .legend,#net .tools,#net .heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#net .bar,#net .heading{justify-content:space-between}
+#net .bar{margin:0 0 12px}
+#net h2,#net h3{margin:0}
+#net h2{font-size:21px}
+#net h3{font-size:15px}
+#net .tools{gap:4px}
+#net button{background:#e5eaf2;color:#43536a;font-weight:600;padding:7px 12px;font-size:13px}
+#net button.active{background:#1d4ed8;color:#fff}
+#net .metrics{display:flex;gap:12px 23px;flex-wrap:wrap}
+#net .metrics span{font-size:12px;color:#586880}
+#net .metrics b{display:block;color:#182941;font-size:16px;margin-top:3px}
+#net .legend{font-size:13px;color:#475569}
+#net .rx,#net .tx,#net .signal{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#net .rx:before,#net .tx:before,#net .signal:before{content:"";width:9px;height:9px;border-radius:50%;background:#2563eb}
+#net .tx:before{background:#c2540b}
+#net .signal:before{background:#087e75}
+#net .legend b{color:#1e293b;font-size:14px}
+#net canvas{width:100%;height:clamp(125px,17vh,200px);display:block;cursor:crosshair;margin-top:10px}
+#net .plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#net .plots .card{min-width:0;margin:0;padding:16px}
+#net #netNote{margin:12px 0;color:#586880;font-size:13px;line-height:1.55}
+#net #netNote.error{color:#b91c1c}
+#net #cursorTime{font-weight:600;font-size:13px;color:#506077;min-width:90px}
+@media(max-width:900px){ #net .plots{grid-template-columns:minmax(0,1fr)} #net .heading{gap:8px} }
+</style>
+<section id="net">
+ <div class="bar">
+  <h2>Network</h2>
+  <div class="legend"><span class="rx">RX · From robot</span><span class="tx">TX · To robot</span></div>
+  <div class="tools"><span id="cursorTime"></span>
+    {% for n in [60,120,300] %}<button type="button" data-window="{{n}}" aria-pressed="{{'true' if n==60 else 'false'}}" class="{{'active' if n==60 else ''}}">{{n//60}} min</button>{% endfor %}
   </div>
-  <div class="card">
-    <h3>Client</h3>
-    <p>Loop <span class="metric" id="loop">–</span></p>
-    <p>Camera <span class="metric" id="camera">–</span></p>
-    <p>Lidar <span class="metric" id="lidar">–</span></p>
-  </div>
-  <div class="card">
-    <h3>Session</h3>
-    <p>Mode <span class="metric" id="mode">–</span></p>
-    <p>Robot <span class="metric" id="ip">–</span></p>
-  </div>
-</div>
+ </div>
+ <div class="card metrics">
+ {% for name,id in [('Robot','ip'),('Mode','mode'),('Latency · ms','latency'),('Server · Hz','system'),('Commands · Hz','command'),('Client · Hz','loop'),('Camera · FPS','camera'),('LiDAR · Hz','lidar')] %}
+  <span>{{name}}<b id="{{id}}">—</b></span>
+ {% endfor %}
+ </div>
+ <div class="plots">
+ {% for id,title,unit in [('wifi','Wi-Fi signal','dBm'),('freq','Message rate','msg/s'),('flow','Data rate','kB/s'),('volume','Data transferred','MB')] %}
+ <div class="card">
+   <div class="heading"><h3>{{title}} <small class="hint">· {{unit}}</small></h3>
+   <div class="legend">{% if id=='wifi' %}<span class="signal" id="wifiValue">—</span>{% else %}
+   <span class="rx">RX <b id="{{id}}Rx">—</b></span><span class="tx">TX <b id="{{id}}Tx">—</b></span>{% endif %}</div></div>
+   <canvas id="{{id}}" role="img" aria-label="{{title}} in {{unit}}"></canvas>
+ </div>
+ {% endfor %}
+ </div>
+ <div id="netNote" role="status">Loading network history…</div>
+ <div class="hint">Each point covers one full second. Totals start at the left edge of the selected window. TX counts messages submitted by the server, including during outages. Sizes exclude transport headers.</div>
+</section>
 <script>
-function show(id, value) {
-  document.getElementById(id).textContent = value === undefined || value === null || value === '' ? '–' : value;
-}
-setInterval(async () => {
-  const data = await (await fetch('/api/status')).json();
-  const stats = data.stats || {};
-  const client = stats.client || {};
-  show('system', stats.system_fps);
-  show('command', stats.command_fps);
-  show('latency', stats.latency_ms);
-  show('loop', client.loop);
-  show('camera', client.camera);
-  show('lidar', client.lidar);
-  show('mode', data.mode);
-  show('ip', data.robot_ip);
-}, 500);
+(()=>{
+ const by=id=>document.getElementById(id), replay=window.replayClock;
+ const plots=['wifi','freq','flow','volume'], left=46,right=13;
+ let seconds=60,rows=[],end=0,hover=null,revision=0,timer;
+ const fmt=(n,d=1)=>Number.isFinite(n)?Number(n.toFixed(d)).toLocaleString('en-US',{maximumFractionDigits:d}):'—';
+ function display(id,value){by(id).textContent=value}
+ window.addEventListener('leostatus',({detail:data})=>{
+   const stats=data?.stats||{}, ok=data?.robot_status==='Connected', client=ok?stats.client||{}:{};
+   display('mode',data?.mode||'—');display('ip',data?.robot_ip||'—');
+   display('system',fmt(ok?stats.system_fps:null));display('command',fmt(stats.command_fps));
+   display('latency',fmt(ok?stats.latency_ms:null));
+   for(const k of ['loop','camera','lidar'])display(k,fmt(client[k]));
+ });
+ const axis=t=>t===0?(replay?'Cursor':'Now'):'−'+t+'s';
+ function draw(){
+   const i=hover==null?rows.length-1:hover;
+   display('cursorTime',hover==null?(replay?'Playback':'Latest'):axis(rows.length-1-i));
+   for(const id of plots){
+     const cv=by(id), w=cv.clientWidth,h=cv.clientHeight,dp=window.devicePixelRatio||1;
+     if(!w||!h)continue;
+     cv.width=Math.round(w*dp);cv.height=Math.round(h*dp);
+     const ctx=cv.getContext('2d');ctx.scale(dp,dp);
+     const isWifi=id==='wifi',series=isWifi?['wifi']:[id+'Rx',id+'Tx'];
+     if(isWifi)display('wifiValue',fmt(rows[i]?.wifi));
+     else for(const key of series)display(key,fmt(rows[i]?.[key],id==='volume'?3:1));
+     const max=Math.max(1,...rows.flatMap(r=>series.map(key=>r[key]||0)));
+     const unit=10**Math.floor(Math.log10(max));
+     const ceil=[1,1.2,1.6,2,2.4,3.2,4,5,6,8,10].find(v=>v*unit>=max)*unit;
+     const lo=isWifi?Math.min(-100,...rows.map(r=>r.wifi??0)):0,hi=isWifi?0:ceil;
+     const x=k=>left+(w-left-right)*(1-(rows.length-1-k)/(seconds-1));
+     const y=v=>9+(h-33)*(hi-v)/(hi-lo);
+     ctx.font='11px Arial';ctx.fillStyle='#62728b';ctx.strokeStyle='#e2e8f0';ctx.textBaseline='middle';
+     for(let j=0;j<=4;j++){
+       const v=lo+(hi-lo)*j/4;
+       ctx.textAlign='right';ctx.fillText(fmt(v,2),left-7,y(v));
+       ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(w-right,y(v));ctx.stroke();
+       ctx.textAlign=j===0?'left':j===4?'right':'center';
+       ctx.fillText(axis(Math.round(seconds*(1-j/4))),left+(w-right-left)*j/4,h-8);
+     }
+     if(hover!=null&&rows[i]){
+       ctx.strokeStyle='#64748b';ctx.beginPath();ctx.moveTo(x(i),9);ctx.lineTo(x(i),h-24);ctx.stroke();
+     }
+     series.forEach((key,n)=>{
+       ctx.strokeStyle=ctx.fillStyle=isWifi?'#087e75':n?'#c2540b':'#2563eb';
+       ctx.lineWidth=2;ctx.lineJoin='round';ctx.beginPath();
+       let connected=false;
+       rows.forEach((r,k)=>{
+         const v=r[key];
+         if(v==null){connected=false;return}
+         if(!connected)ctx.moveTo(x(k),y(v));else ctx.lineTo(x(k),y(v));
+         connected=true;
+       });
+       ctx.stroke();
+       rows.forEach((r,k)=>{
+         if(r[key]!=null&&(k===i||(rows[k-1]?.[key]==null&&rows[k+1]?.[key]==null))){
+           ctx.beginPath();ctx.arc(x(k),y(r[key]),k===i?3.5:2,0,Math.PI*2);ctx.fill();
+         }
+       });
+     });
+     if(isWifi&&!rows.some(r=>r.wifi!=null)){
+       ctx.textAlign='center';ctx.fillStyle='#52627a';ctx.font='13px Arial';
+       ctx.fillText(replay?'No recorded signal in this window':'No Wi-Fi samples',w/2,h/2-6);
+     }
+   }
+ }
+ for(const id of plots){
+   const cv=by(id);
+   cv.onpointermove=e=>{
+     const k=rows.length-1-Math.round((1-(e.offsetX-left)/(cv.clientWidth-left-right))*(seconds-1));
+     hover=k>=0&&k<rows.length?k:null;draw();
+   };
+   cv.onpointerleave=()=>{hover=null;draw()};
+ }
+ async function refresh(){
+   const token=++revision;
+   clearTimeout(timer);
+   try{
+     const response=await fetch('{{ replay_base }}/api/network?seconds='+seconds,{cache:'no-store',signal:AbortSignal.timeout(6000)});
+     if(!response.ok)throw Error();
+     const data=await response.json();
+     if(token!==revision)return;
+     let rx=0,tx=0;
+     end=data.end;
+     rows=data.rows.map(r=>({
+       wifi:r.dbm,freqRx:r.rx,freqTx:r.tx,flowRx:r.rx_bytes/1000,flowTx:r.tx_bytes/1000,
+       volumeRx:(rx+=r.rx_bytes)/1e6,volumeTx:(tx+=r.tx_bytes)/1e6
+     }));
+     const silent=rows.filter(r=>!r.freqRx).length;
+     by('netNote').className='';
+     display('netNote',rows.length?
+       rows.length+' s shown · '+silent+' s without RX · '+fmt((rx+tx)/1e6,3)+' MB total · '+(rows.at(-1).wifi==null?'Wi-Fi reading unavailable':'Robot Wi-Fi · dBm'):
+       'Waiting for the first complete second.');
+     draw();
+   }catch{
+     if(token!==revision)return;
+     by('netNote').className='error';display('netNote','Network history unavailable. Retrying…');
+     rows=[];draw();
+   }
+   if(token===revision)timer=setTimeout(check,replay?200:1000);
+ }
+ function check(){
+    if(replay&&rows.length&&Math.floor(replay.now())===end)timer=setTimeout(check,200);
+    else refresh();
+ }
+ for(const button of document.querySelectorAll('#net [data-window]'))button.onclick=()=>{
+    seconds=Number(button.dataset.window);
+    for(const btn of document.querySelectorAll('#net [data-window]')){
+      btn.classList.toggle('active',btn===button);btn.setAttribute('aria-pressed',String(btn===button));
+    }
+    hover=null;rows=[];draw();refresh();
+ };
+ window.addEventListener('replayseek',()=>{
+   revision++;clearTimeout(timer);hover=null;rows=[];draw();timer=setTimeout(refresh,70);
+ });
+ window.addEventListener('resize',draw);
+ draw();refresh();
+})();
 </script>
 {% endblock %}

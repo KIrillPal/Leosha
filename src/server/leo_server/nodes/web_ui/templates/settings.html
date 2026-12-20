@@ -14,7 +14,6 @@
     <label for="ip">Robot address</label>
     <input id="ip" type="text" placeholder="192.168.1.50" value="{{ robot_ip|default('', true) }}">
     <div style="margin-top:10px;"><button type="button" onclick="setIp()">Use this address</button></div>
-    <p class="hint">Status: <span class="metric{% if robot_status == 'Connected' %} status-ok{% elif robot_status == 'Not responding' %} status-bad{% endif %}" id="robotStatus">{{ robot_status }}</span></p>
     <p class="hint" id="ipStatus">Taken from the client connection. The latest address is kept for this session.</p>
   </div>
   <div class="card">
@@ -38,22 +37,16 @@ function markMode(mode) {
   });
 }
 async function setMode(mode) {
-  await fetch('/api/mode', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode})});
+  await fetch('{{ replay_base }}/api/mode', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode})});
   markMode(mode);
 }
 async function setIp() {
   const ip = document.getElementById('ip').value;
-  await fetch('/api/ip', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ip})});
+  await fetch('{{ replay_base }}/api/ip', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ip})});
   document.getElementById('ipStatus').textContent = 'Using ' + ip;
 }
 markMode(document.getElementById('mode').textContent);
 function showRobot(data) {
-  const status = document.getElementById('robotStatus');
-  const text = data.robot_status || 'Waiting';
-  status.textContent = text;
-  status.className = 'metric';
-  if (text === 'Connected') status.classList.add('status-ok');
-  if (text === 'Not responding') status.classList.add('status-bad');
   const box = document.getElementById('modules');
   const modules = data.modules || [];
   box.replaceChildren();
@@ -73,8 +66,8 @@ function showRobot(data) {
     box.append(row);
   });
 }
-async function refresh() {
-  const data = await (await fetch('/api/status')).json();
+window.addEventListener('leostatus', ({detail:data}) => {
+  if (!data) return;
   markMode(data.mode);
   showRobot(data);
   const field = document.getElementById('ip');
@@ -82,8 +75,6 @@ async function refresh() {
     field.value = data.robot_ip;
     document.getElementById('ipStatus').textContent = 'Using ' + data.robot_ip;
   }
-}
-refresh();
-setInterval(refresh, 500);
+});
 </script>
 {% endblock %}

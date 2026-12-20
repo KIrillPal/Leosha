@@ -121,7 +121,7 @@ async function refreshLidar() {
   refreshBusy = true;
   let scan;
   try {
-    scan = await (await fetch('/api/lidar')).json();
+    scan = await (await fetch('{{ replay_base }}/api/lidar')).json();
   } catch (err) {
     refreshBusy = false;
     return;

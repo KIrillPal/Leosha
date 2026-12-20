@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block body %}
+<style>
+#inspector{display:grid;grid-template-columns:minmax(320px,1fr) 2fr;gap:14px;align-items:start}
+#inspector .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#eventList,#packetBody{overflow:auto;max-height:calc(100vh - 365px);min-height:240px;font:13px/1.6 monospace}
+#eventList button{width:100%;display:grid;grid-template-columns:74px 95px 1fr;gap:5px;text-align:left;background:white;color:#243856;font:inherit;border-bottom:1px solid #e6edf7;border-radius:0}
+#eventList button:hover,#eventList button.selected{background:#e5efff}
+#eventList button.issue{color:#ae261e}
+#packetBody{word-break:break-word;white-space:pre-wrap;color:#174167}
+@media(max-width:780px){ #inspector{display:block}}
+</style>
+<section id="inspector">
+ <div class="card">
+  <div class="bar"><strong>Timeline</strong>
+  <select id="stream" aria-label="Filter by event"><option value="">All events</option>
+  {% for kind in replay.counts %}<option value="{{kind}}">{{kind}} ({{replay.counts[kind]}})</option>{% endfor %}</select></div>
+  <div id="eventList"></div>
+ </div>
+ <div class="card">
+  <div class="bar"><strong id="eventTitle">Select an event</strong>
+   <button id="prevEvent">Previous</button><button id="nextEvent">Next</button></div>
+  <div class="hint">Select a row to pause at that instant. Binary fields show byte counts. Download the archive for original frames.</div>
+  <pre id="packetBody"></pre>
+ </div>
+</section>
+<script>
+(()=>{
+ const by=id=>document.getElementById(id), clock=window.replayClock;
+ const list=by('eventList'), stream=by('stream');
+ const get=path=>fetch(clock.root+'/api/'+path).then(r=>r.json());
+ let selected=0, cache='', loading=false;
+ async function inspect(id){
+    if(id<=0)return;
+    const event=await get('detail?id='+id);
+    if(!event.id)return;
+    clock.jump(event.time);
+    selected=id;cache='';
+    by('eventTitle').textContent='#'+id+' · '+event.kind+' · '+event.time.toFixed(6)+' s';
+    by('packetBody').textContent=JSON.stringify(event,null,2);
+    update();
+ }
+ async function update(){
+    if(loading)return;
+    loading=true;
+    try{
+      const events=await get('events?kind='+encodeURIComponent(stream.value));
+      const key=stream.value+':'+events[0]?.id+':'+selected;
+      if(key===cache)return;
+      cache=key;
+      list.replaceChildren(...events.map(e=>{
+         const b=document.createElement('button');
+         b.classList.toggle('selected',selected===e.id);
+         b.classList.toggle('issue',['error','tx_failed','gap','reply_failed'].includes(e.kind));
+         b.onclick=()=>inspect(e.id);
+         for(const v of ['#'+e.id,e.time.toFixed(5)+' s',e.kind]){
+             const span=document.createElement('span');span.textContent=v;b.append(span);
+         }
+         return b;
+      }));
+      if(!events.length)list.textContent='No matching events up to this time.';
+      by('prevEvent').disabled=selected<=1;
+      by('nextEvent').disabled=selected===0;
+    }finally{loading=false}
+ }
+ window.addEventListener('replayseek',()=>{selected=0;by('eventTitle').textContent='Select an event';by('packetBody').textContent=''});
+ by('prevEvent').onclick=()=>inspect(selected-1);
+ by('nextEvent').onclick=()=>inspect(selected+1);
+ stream.onchange=update;
+ setInterval(update,300);update();
+})();
+</script>
+{% endblock %}

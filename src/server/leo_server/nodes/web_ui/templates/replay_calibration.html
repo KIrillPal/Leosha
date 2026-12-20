@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="grid">
+  <div class="card"><h3 id="stage">Calibration</h3>
+   <p class="hint">Recorded settings and previews. Controls are disabled during playback.</p>
+   <pre id="preview"></pre><h3>Last feedback</h3><pre id="feedback"></pre></div>
+  <div class="card"><h3>Saved values</h3><pre id="calValues"></pre></div>
+</div>
+<script>
+window.addEventListener('replaystate',async e=>{
+ const {settings,session}=await (await fetch('{{ replay_base }}/api/calibration')).json();
+ const put=(name,data)=>document.getElementById(name).textContent=JSON.stringify(data,null,2);
+ document.getElementById('stage').textContent=session.active?['Head','Wheels','Motor','IMU'][session.stage]:'Calibration inactive';
+ put('preview',session.active?session:{});
+ put('calValues',settings);
+ const {steering_trace,...feedback}=e.detail.applied?.feedback||{};
+ put('feedback',feedback);
+});
+</script>
+{% endblock %}

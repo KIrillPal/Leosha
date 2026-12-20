@@ -63,7 +63,7 @@
    <div class="row"><label for="hz">Sample rate (Hz)</label><input id="hz" type="number" min="1" max="100" step="1" required></div>
    <div class="row"><label for="windowSize">Average (samples)</label><input id="windowSize" type="number" min="1" max="200" step="1" required></div>
    <p class="hint">The Pi samples up to the sensor’s input rate. Use 1 sample for no smoothing. The chart shows the latest readings at up to 10 Hz.</p>
-   <button type="submit">Apply</button> <a href="/calibration">Calibrate</a>
+   <button type="submit">Apply</button> <a href="{{ replay_base }}/calibration">Calibrate</a>
    <p id="result" role="status"></p>
   </form>
  </aside>
@@ -71,6 +71,7 @@
 <script>
 const byId=id=>document.getElementById(id);
 let historyIMU=[], initialized=false, lastId=null;
+window.addEventListener('replayseek',()=>{historyIMU=[];lastId=null});
 function canvas(id) {
   const view=byId(id), dpr=window.devicePixelRatio || 1, w=view.clientWidth, h=view.clientHeight;
   view.width=w*dpr; view.height=h*dpr;
@@ -93,7 +94,7 @@ function draw(d) {
     c.beginPath();c.arc(0,0,4,0,Math.PI*2);c.fill();
     c.rotate(d.angles[2]*rad);c.beginPath();c.moveTo(0,-r-9);c.lineTo(-7,-r+6);c.lineTo(7,-r+6);c.fill();
   } else {c.fillStyle='#9fb4ce'; c.fillText('No live pose',0,4)}
-  const [g,a,b]=canvas('graph'), now=performance.now();
+  const [g,a,b]=canvas('graph'), now=(window.replayClock ? window.replayClock.now()*1000 : performance.now());
   historyIMU=historyIMU.filter(p=>now-p.t<=15000);
   const top=Math.max(1,...historyIMU.flatMap(p=>p.g.map(Math.abs)));
   byId('scale').textContent='±'+top.toFixed(1)+' °/s';
@@ -115,10 +116,10 @@ function display(raw,lidar) {
   byId('components').textContent=a?a.map((v,i)=>'XYZ'[i]+' '+format(v)).join('  '):'No linear acceleration data';
   byId('planar').textContent=format(lidar?.planar_mps2);
   byId('scanStatus').textContent=lidar?.window_s?
-    'Live \u00b7 '+lidar.window_s.toFixed(2)+' s window':lidar?.status || 'No scan data';
-  byId('health').textContent=d?'Live':raw.error || 'Waiting for IMU';
+    '{% if replay %}Recorded{% else %}Live{% endif %} \u00b7 '+lidar.window_s.toFixed(2)+' s window':lidar?.status || 'No scan data';
+  byId('health').textContent=d?'{% if replay %}Recorded{% else %}Live{% endif %}':raw.error || 'Waiting for IMU';
   byId('health').className='tag'+(d?' live':'');
-  if(d && lastId!==d.id){historyIMU.push({t:performance.now(),g:d.gyro});lastId=d.id}
+  if(d && lastId!==d.id){historyIMU.push({t:(window.replayClock ? window.replayClock.now()*1000 : performance.now()),g:d.gyro});lastId=d.id}
   ['roll','pitch','yaw'].forEach((id,i)=>byId(id).textContent=d?d.angles[i].toFixed(1)+'°':'—');
   byId('axes').innerHTML=['X','Y','Z'].map((k,i)=>'<tr><th>'+k+'</th><td>'+(d?d.acceleration[i].toFixed(3):'—')+'</td><td>'+(d?d.gyro[i].toFixed(2):'—')+'</td></tr>').join('');
   byId('temp').textContent=d?.temperature!=null?d.temperature.toFixed(1)+' °C':'—';
@@ -131,10 +132,10 @@ function display(raw,lidar) {
 }
 async function refresh(){
   try{
-    const response=await fetch('/api/imu',{cache:'no-store',signal:AbortSignal.timeout(1800)});
+    const response=await fetch('{{ replay_base }}/api/imu',{cache:'no-store',signal:AbortSignal.timeout(1800)});
     if(!response.ok)throw Error();
     const {settings,data,lidar}=await response.json();
-    if(!initialized){byId('hz').value=settings.sample_hz;byId('windowSize').value=settings.window;initialized=true}
+    if(window.replayClock || !initialized){byId('hz').value=settings.sample_hz;byId('windowSize').value=settings.window;initialized=true}
     display(data,lidar);
   }catch{display({error:'Server unavailable'})}
   setTimeout(refresh,100);
@@ -142,7 +143,7 @@ async function refresh(){
 byId('settings').onsubmit=async e=>{
   e.preventDefault();
   try{
-    const r=await fetch('/api/imu',{method:'POST',headers:{'Content-Type':'application/json','X-Leo-IMU':'1'},
+    const r=await fetch('{{ replay_base }}/api/imu',{method:'POST',headers:{'Content-Type':'application/json','X-Leo-IMU':'1'},
       body:JSON.stringify({sample_hz:byId('hz').valueAsNumber,window:byId('windowSize').valueAsNumber})});
     const v=await r.json();byId('result').textContent=r.ok?'Saved to robot.yaml.':v.error;
   }catch{byId('result').textContent='Could not save settings.'}

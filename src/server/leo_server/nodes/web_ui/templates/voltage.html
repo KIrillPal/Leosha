@@ -72,7 +72,7 @@ function showVoltageStatus(fault){
  warning.hidden=!fault;
  warning.textContent=fault?'Steering stopped: '+fault+'. '+(live?'A0 monitoring continues.':'A0 unavailable.'):'';
  el('link').textContent=offline?'Server unavailable':frozen?'Chart frozen':!live?'No recent A0 readings':
-   fault?'Live A0 / Steering blocked':outputs?'Live A0 / Steering enabled':'Live A0 / Sensors only';
+   fault?'{% if replay %}Recorded{% else %}Live{% endif %} A0 / Steering blocked':outputs?'{% if replay %}Recorded{% else %}Live{% endif %} A0 / Steering enabled':'{% if replay %}Recorded{% else %}Live{% endif %} A0 / Sensors only';
  el('link').className=!offline&&!frozen&&live&&!fault?'live':'';
 }
 function draw(){
@@ -133,10 +133,11 @@ function draw(){
 }
 plot.onpointermove=e=>{hover=e.offsetX;draw()};
 plot.onpointerleave=()=>{hover=null;draw()};
+window.addEventListener('replayseek',()=>{rows=[];hover=null;frozen=null;draw()});
 window.addEventListener('resize',draw);
 async function update(){
  try{
-  const response=await fetch('/api/voltage?after='+(rows.at(-1)?.[0]??0),{cache:'no-store',signal:AbortSignal.timeout(1800)});
+  const response=await fetch('{{ replay_base }}/api/voltage?after='+(rows.at(-1)?.[0]??0),{cache:'no-store',signal:AbortSignal.timeout(1800)});
   if(!response.ok)throw Error();
   const data=await response.json();
   if(data.reset)rows=[];

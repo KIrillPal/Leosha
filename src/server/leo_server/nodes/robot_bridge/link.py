@@ -7,6 +7,8 @@ import time
 
 import zmq
 
+from leo_server.traffic import Traffic
+
 from leo_protocol.duckdns import is_ipv4
 from leo_protocol.protocol import Telemetry, pack_command, pack_error, pack_reply, unpack_hello, unpack_telemetry
 
@@ -28,6 +30,13 @@ class ServerLink:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_peer = ""
+        self.recorder = None
+        self.traffic = Traffic()
+
+    def _record(self, kind, value, peer):
+        self.traffic.observe(kind, value)
+        if self.recorder is not None:
+            self.recorder.emit(kind, value, peer)
 
     def start(self, handler) -> None:
         self._thread = threading.Thread(target=self._handshake_loop, args=(handler,), name="handshake", daemon=True)
@@ -40,15 +49,27 @@ class ServerLink:
         socket.bind(self._handshake_addr)
         while not self._stop.is_set():
             try:
-                frame = socket.recv(copy=False)
+                parts = socket.recv_multipart(copy=False)
             except zmq.Again:
                 continue
-            self._remember_peer(frame)
+            self._remember_peer(parts[0])
+            peer = peer_ipv4(parts[0])
+            frames = tuple(part.bytes for part in parts)
+            self._record("hello", frames, peer)
             try:
-                hello = unpack_hello(frame.bytes)
-                socket.send(handler(hello, time.time_ns()))
+                if len(frames) != 1:
+                    raise ValueError("Invalid handshake frame count")
+                reply = handler(unpack_hello(frames[0]), time.time_ns())
             except Exception as exc:
-                socket.send(pack_error(str(exc)))
+                self._record("error", "Handshake: " + repr(exc), peer)
+                reply = pack_error(str(exc))
+            try:
+                socket.send(reply)
+            except zmq.ZMQError as exc:
+                self._record("reply_failed", (reply,), peer)
+                self._record("error", repr(exc), peer)
+                raise
+            self._record("reply", (reply,), peer)
         socket.close(linger=0)
 
     @property
@@ -86,7 +107,14 @@ class ServerLink:
 
     def send_command(self, command) -> None:
         with self._lock:
-            self._commands.send(pack_command(command), flags=zmq.NOBLOCK)
+            data = pack_command(command)
+            try:
+                self._commands.send(data, flags=zmq.NOBLOCK)
+            except Exception as exc:
+                self._record("tx_failed", (data,), self._robot_ip)
+                self._record("error", repr(exc), self._robot_ip)
+                raise
+            self._record("tx", (data,), self._robot_ip)
 
     def poll(self) -> Telemetry | None:
         try:
@@ -94,7 +122,17 @@ class ServerLink:
         except zmq.Again:
             return None
         self._remember_peer(frames[0])
-        return unpack_telemetry(frames[0].bytes, frames[1].bytes)
+        data = tuple(part.bytes for part in frames)
+        self._record("rx", data, self.last_peer)
+        try:
+            if len(data) != 2:
+                raise ValueError("Invalid telemetry frame count")
+            packet = unpack_telemetry(*data)
+            self.traffic.note_wifi(packet.diagnostics)
+            return packet
+        except Exception as exc:
+            self._record("error", "Telemetry: " + repr(exc), self.last_peer)
+            return None
 
     def close(self) -> None:
         self._stop.set()
@@ -104,6 +142,8 @@ class ServerLink:
             self._telemetry.close(linger=0)
             self._commands.close(linger=0)
         self._ctx.term()
+        if self.recorder is not None:
+            self.recorder.close()
 
 
 def peer_ipv4(frame) -> str:

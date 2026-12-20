@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block body %}
+<style>
+.replay-list{max-width:1180px;margin:12px auto;color:#17233a}
+.replay-list .row{display:flex;align-items:center;gap:16px;border:1px solid #dae1eb;border-radius:12px;background:white;margin:10px 0;padding-right:18px}
+.replay-list .row:hover{border-color:#86a8ea}
+.replay-list .open{display:grid;grid-template-columns:40px 1fr auto;align-items:center;gap:15px;text-decoration:none;color:inherit;padding:18px;flex:1;min-width:0}
+.replay-list strong{overflow-wrap:anywhere}
+.replay-list small{display:block;color:#54647a;margin-top:6px;line-height:1.55}
+.replay-list .play{color:#1d4ed8;background:#eff6ff;border-radius:50%;text-align:center;line-height:40px}
+.replay-list .warn{color:#b45309}
+.replay-list .time{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
+@media(max-width:700px){.replay-list .row{flex-wrap:wrap;padding:10px}.replay-list .open{grid-template-columns:1fr;padding:6px}.replay-list .play{display:none}.replay-list .time{text-align:left}}
+</style>
+<section class="replay-list">
+<h2>Replays</h2>
+<p class="hint">Open a read-only session in a new tab. Download the SQLite archive for offline debugging. RX and TX include telemetry and command packets respectively.</p>
+{% for item in items %}
+<div class="row">
+<a class="open" {% if item.state not in ['recording','unreadable'] %}href="/replay/{{item.id}}/teleop" target="leoPlayback"{% endif %}>
+ <span class="play">{{ '▶' if item.state=='complete' else '●' }}</span>
+ <div><strong>{{item.description}}</strong>
+ <small><time data-ts="{{item.created}}"></time> · RX {{item.counts.get('rx',0)}} · TX {{item.counts.get('tx',0)}} · {{(item.size/1048576)|round(2)}} MiB</small>
+ {% if item.state!='complete' or item.errors or item.counts.get('gap') %}
+ <small class="warn">{{item.state|capitalize}} · {{item.errors or 0}} issues · {{item.counts.get('gap',0)}} discontinuities · {{item.reason or ''}}</small>{% endif %}</div>
+ <div class="time">{{ '%02d:%02d:%02d'|format(item.duration//3600,item.duration//60%60,item.duration%60) }}</div>
+</a>
+{% if item.state not in ['recording','unreadable'] %}<a class="tab" href="/replays/{{item.id}}/download" download>Download</a>{% endif %}
+</div>
+{% else %}<div class="card">No recordings yet. {% if not offline %}Use the red Record button to start.{% endif %}</div>{% endfor %}
+</section>
+<script>document.querySelectorAll('time[data-ts]').forEach(t=>t.textContent=new Date(Number(t.dataset.ts)*1000).toLocaleString())</script>
+{% endblock %}

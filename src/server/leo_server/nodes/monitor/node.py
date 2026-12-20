@@ -14,6 +14,7 @@ from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import String
 
 from leo_server.common.config import config_from_env
+from leo_server.nodes.web_ui.app import robot_status
 from leo_server.common.heartbeat import Heartbeat
 from leo_server.nodes.monitor.app import create_monitor_app
 from leo_server.nodes.monitor.graph import Edge, build_view
@@ -33,10 +34,13 @@ class Monitor(Node):
         self._hz: dict[str, float] = {}
         self._subs = {}
         self._stats: dict = {}
+        self._reply_at = None
+        self._reply_timeout = float(config.web_ui["reply_timeout_sec"])
         self._lock = threading.Lock()
         self._heartbeat = Heartbeat(self)
         self.create_subscription(String, "/leo/heartbeat", self._on_heartbeat, 50)
         self.create_subscription(String, "/leo/system_stats", self._on_stats, 10)
+        self.create_subscription(String, "/robot/status", self._on_status, 10)
         self.create_timer(1.0, self._measure)
         self.create_timer(1.0, self._heartbeat.tick)
         page = Path(__file__).with_name("page.html").read_text(encoding="utf-8")
@@ -44,7 +48,18 @@ class Monitor(Node):
 
     def _snapshot(self) -> dict:
         with self._lock:
-            return build_view(dict(self._heartbeats), self._edges(), dict(self._stats), time.time(), self._stale)
+            view = build_view(dict(self._heartbeats), self._edges(), dict(self._stats), time.time(), self._stale)
+            age = None if self._reply_at is None else time.monotonic() - self._reply_at
+            view["robot_status"] = robot_status(age, self._reply_timeout)
+            return view
+
+    def _on_status(self, message: String) -> None:
+        try:
+            age = json.loads(message.data).get("reply_age_sec")
+            with self._lock:
+                self._reply_at = None if age is None else time.monotonic() - float(age)
+        except (AttributeError, ValueError, TypeError):
+            return
 
     def _start_page(self, config, page: str) -> None:
         app = create_monitor_app(page, self._snapshot, int(config.web_ui["port"]))

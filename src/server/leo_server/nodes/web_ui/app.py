@@ -6,6 +6,7 @@ import json
 import math
 import time
 
+from leo_protocol.protocol import valid_camera_settings
 from flask import Flask, Response, jsonify, render_template, request
 
 from leo_server.nodes.web_ui.motion import linear_acceleration
@@ -58,14 +59,16 @@ def ordered_modules(modules: dict) -> list[dict]:
     return [{"name": name, "ok": ok} for name, ok in rows]
 
 
-def create_app(state, publish, calibration=None) -> Flask:
+def create_app(state, publish, calibration=None, camera=None, replay_config=None) -> Flask:
+    camera = camera or {"exposure_time": 10000, "analogue_gain": 10.0}
+    controls = {key: camera[key] for key in ("exposure_time", "analogue_gain")}
     app = Flask(__name__, template_folder="templates")
 
     @app.context_processor
     def _ports():
         path = request.path
         tab = "settings" if path == "/" else path.strip("/").split("/")[0]
-        return {"monitor_port": state.monitor_port, "active_tab": tab}
+        return {"record_available": replay_config is not None, "monitor_port": state.monitor_port, "active_tab": tab}
 
     @app.get("/")
     def home():
@@ -97,7 +100,19 @@ def create_app(state, publish, calibration=None) -> Flask:
 
     @app.get("/teleop")
     def teleop():
-        return render_template("teleop.html")
+        with state.lock:
+            settings = controls.copy()
+        return render_template("teleop.html", camera=settings)
+
+    @app.post("/api/camera")
+    def camera_controls():
+        data = request.get_json(silent=True)
+        if not valid_camera_settings(data):
+            return jsonify(error="Invalid camera settings."), 400
+        with state.lock:
+            publish("camera", data)
+            controls.update(data)
+        return jsonify(data)
 
     @app.get("/voltage")
     def voltage():
@@ -183,6 +198,10 @@ def create_app(state, publish, calibration=None) -> Flask:
     def video():
         return Response(_frames(state), mimetype="multipart/x-mixed-replace; boundary=frame")
 
+    if replay_config is not None:
+        from .replays import LiveCapture, install
+        capture = LiveCapture(replay_config, state, calibration, controls)
+        install(app, capture.root, capture, state.modes)
     return app
 
 

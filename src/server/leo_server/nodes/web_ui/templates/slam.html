@@ -14,6 +14,6 @@
   </div>
 </div>
 <script>
-setInterval(() => { document.getElementById('map').src = '/api/map?t=' + Date.now(); }, 500);
+setInterval(() => { document.getElementById('map').src = '{{ replay_base }}/api/map?t=' + Date.now() + (window.replayClock?'&at='+window.replayClock.now():''); }, 500);
 </script>
 {% endblock %}

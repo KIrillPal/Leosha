@@ -1,0 +1,64 @@
+<style>
+#recordLeo {margin-left:auto;background:#bf1635;color:white;border:1px solid #a6192c;padding:8px 15px;border-radius:20px;display:inline-flex;align-items:center;gap:8px;font-weight:600;font-variant-numeric:tabular-nums}
+#recordLeo:before{content:"";width:11px;height:11px;background:white;border-radius:50%}
+#recordLeo.recording:before{border-radius:2px}
+#recordLeo:hover{background:#a50c2a}
+#recordLeo:disabled{opacity:.7}
+#recError{background:#fff1f2;color:#991b1b;padding:8px;margin:0 12px}
+#recordPrompt {max-width:380px;color:#1f2937;border:0;border-radius:12px;padding:24px;box-shadow:0 15px 70px #0003}
+#recordPrompt::backdrop{background:#0f172a77}
+#recordPrompt input{width:100%;box-sizing:border-box;margin-bottom:12px}
+</style>
+<button id="recordLeo" type="button" disabled>Record</button>
+<dialog id="recordPrompt">
+ <form id="recordForm">
+  <h2>Record replay</h2>
+  <p class="hint">Include camera frames, sensors, commands, diagnostics and the map. Stop recording from any live tab.</p>
+  <label for="recDesc">Description</label>
+  <input id="recDesc" placeholder="What are you testing?" maxlength="240" autocomplete="off">
+  <p id="recSpace" class="hint"></p>
+  <div style="display:flex;justify-content:flex-end;gap:10px">
+    <button type="button" class="secondary" id="cancelRec">Cancel</button>
+    <button type="submit" style="background:#bf1635">Start recording</button>
+  </div>
+ </form>
+</dialog>
+<span id="recError" role="status" hidden></span>
+<script>
+(()=>{
+ const by=id=>document.getElementById(id), btn=by('recordLeo'), dlg=by('recordPrompt'), msg=by('recError');
+ let current=null, busy=false, generation=0;
+ async function sync(action){
+   if(busy)return;
+   const seq=++generation;
+   if(action){busy=true;btn.disabled=true}
+   try{
+     const options=action?{method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({action,id:current?.id,description:by('recDesc').value})}:{};
+     const r=await fetch('/api/recording',{...options,cache:'no-store',signal:AbortSignal.timeout(7000)});
+     const data=await r.json();
+     if(seq!==generation)return;
+     if(!r.ok)throw Error(data.error||'Recording failed');
+     current=data.active;
+     if(data.saved){
+       if(location.pathname==='/replays'){location.reload();return}
+       msg.replaceChildren(document.createTextNode('Replay saved. '));
+       const a=document.createElement('a');a.href='/replays';a.textContent='View replays';msg.append(a);msg.hidden=false;
+       setTimeout(()=>{if(msg.contains(a))msg.hidden=true},5000);
+     }
+     if(action==='start'){dlg.close();by('recDesc').value='';msg.hidden=true}
+     if(data.error){msg.textContent=data.error;msg.hidden=false}
+     else if(!msg.querySelector('a'))msg.hidden=true;
+     if(data.free!=null)by('recSpace').textContent=(data.free/1073741824).toFixed(1)+' GiB free · 2 GiB reserved';
+     btn.textContent=current?'Stop · '+Math.floor(current.duration/60)+':'+String(Math.floor(current.duration%60)).padStart(2,'0'):'Record';
+     btn.classList.toggle('recording',!!current);
+     btn.disabled=false;
+   }catch(e){if(seq===generation){msg.textContent=e.message;msg.hidden=false;btn.disabled=true;dlg.close()}}
+   finally{if(action)busy=false}
+ }
+ btn.onclick=()=>current?sync('stop'):dlg.showModal();
+ by('cancelRec').onclick=()=>dlg.close();
+ by('recordForm').onsubmit=e=>{e.preventDefault();sync('start')};
+ sync();setInterval(()=>sync(),1500);
+})();
+</script>

@@ -22,6 +22,7 @@ def test_only_fresh_drive_can_renew_motion(monkeypatch):
     bridge._link = Mock()
     bridge._heartbeat = bridge._cycle = Mock()
     bridge._publish_robot_ip = Mock()
+    bridge._camera_settings = None
     bridge._preview = bridge._saved = bridge._imu_settings = bridge._reported_head = None
     bridge._wheel, bridge._wheel_until = "left", 3.
     bridge._pan_deg = bridge._tilt_deg = bridge._expires = bridge._seq = 0

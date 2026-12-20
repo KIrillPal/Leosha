@@ -136,6 +136,32 @@ def test_lidar_releases_stalled_device(monkeypatch, tmp_path):
     laser.disconnecting.assert_called_once()
 
 
+def test_camera_releases_device_on_failure_and_reconnect(monkeypatch):
+    import sys
+    from leo_client.hardware import camera as module
+
+    first, second, third = Mock(), Mock(), Mock()
+    sdk = Mock()
+    sdk.Picamera2.side_effect = [RuntimeError("busy"), first, second, third]
+    monkeypatch.setitem(sys.modules, "picamera2", sdk)
+    monkeypatch.setattr(module.console, "report_exception", Mock())
+    for expected in [second, third]:
+        cam = Camera(CFG["camera"])
+        monkeypatch.setattr(cam._stop, "wait", Mock(side_effect=[False, False, SystemExit]))
+
+        def capture(device):
+            if device is first:
+                raise RuntimeError("capture failed")
+            first.close.assert_called_once()
+            assert device is expected
+            cam._stop.set()
+
+        monkeypatch.setattr(cam, "_capture", capture)
+        cam._run()
+        expected.close.assert_called_once()
+    assert sdk.Picamera2.call_count == 4
+
+
 def test_camera_check_follows_frame_age():
     camera = Camera(CFG["camera"])
     assert camera.check() is False

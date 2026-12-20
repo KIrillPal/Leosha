@@ -23,6 +23,13 @@
     .status-ok { color: #15803d; font-weight: 700; }
     .status-bad { color: #b91c1c; font-weight: 700; }
     h1, h2, h3 { margin: 0 0 10px; }
+    .tabs {align-items:center;font-size:14px;gap:6px}
+    .tabs .tab {padding:8px 10px}
+    #leoLink {display:inline-flex;align-items:center;gap:8px;border-radius:20px;padding:8px 12px;font-size:13px;font-weight:600;background:#fffbeb;color:#92400e;white-space:nowrap;margin-right:5px}
+    #leoLink:before {content:"";width:8px;height:8px;background:currentColor;border-radius:50%}
+    #leoLink[data-state="Connected"] {background:#dcfce7;color:#166534}
+    #leoLink[data-state="Not responding"] {background:#ffe4e6;color:#b91c1c}
+    #leoLink[data-state$="unavailable"] {background:#374151;color:white}
     @media (max-width: 900px) {
       .tabs { overflow-x: auto; }
       .content { padding: 10px; }
@@ -32,16 +39,55 @@
 <body>
 <div class="topbar"><strong>LEO2</strong></div>
 <div class="tabs">
-  <a class="tab {% if active_tab == 'settings' %}active{% endif %}" href="/">Settings</a>
-  <a class="tab {% if active_tab == 'teleop' %}active{% endif %}" href="/teleop">Teleoperation</a>
-  <a class="tab {% if active_tab == 'lidar' %}active{% endif %}" href="/lidar">LiDAR</a>
-  <a class="tab {% if active_tab == 'voltage' %}active{% endif %}" href="/voltage">Potentiometer</a>
-  <a class="tab {% if active_tab == 'imu' %}active{% endif %}" href="/imu">IMU</a>
-  <a class="tab {% if active_tab == 'slam' %}active{% endif %}" href="/slam">SLAM</a>
-  <a class="tab {% if active_tab == 'network' %}active{% endif %}" href="/network">Network</a>
-  <a class="tab {% if active_tab == 'calibration' %}active{% endif %}" href="/calibration">Calibration</a>
+  {% if replay or not offline %}
+  <span id="leoLink" role="status" data-state="{{ robot_status|default('Checking') }}" title="{{ 'Recorded robot status' if replay else 'Robot connection' }}"><span id="robotStatus">{{ robot_status|default('Checking') }}</span></span>
+  <script>
+  (()=>{
+    const pill=document.getElementById('leoLink'), label=document.getElementById('robotStatus');
+    function update(data){
+      const text=data?.robot_status||'{{ "Replay" if replay else "Server" }} unavailable';
+      if(text!==label.textContent){pill.dataset.state=text;label.textContent=text}
+      window.dispatchEvent(new CustomEvent('leostatus',{detail:data}));
+    }
+    {% if replay %}
+    window.addEventListener('replaystate',e=>update(e.detail.status));
+    window.addEventListener('replayerror',()=>update(null));
+    {% else %}
+    async function check(){
+      try{
+        const r=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(1800)});
+        if(!r.ok)throw Error();
+        update(await r.json());
+      }catch{update(null)}
+      setTimeout(check,750);
+    }
+    document.addEventListener('DOMContentLoaded',check);
+    {% endif %}
+  })();
+  </script>
+  <a class="tab {% if active_tab == 'settings' %}active{% endif %}" href="{{ replay_base }}/">Settings</a>
+  <a class="tab {% if active_tab == 'teleop' %}active{% endif %}" href="{{ replay_base }}/teleop">Teleoperation</a>
+  <a class="tab {% if active_tab == 'lidar' %}active{% endif %}" href="{{ replay_base }}/lidar">LiDAR</a>
+  <a class="tab {% if active_tab == 'voltage' %}active{% endif %}" href="{{ replay_base }}/voltage">Potentiometer</a>
+  <a class="tab {% if active_tab == 'imu' %}active{% endif %}" href="{{ replay_base }}/imu">IMU</a>
+  <a class="tab {% if active_tab == 'slam' %}active{% endif %}" href="{{ replay_base }}/slam">SLAM</a>
+  <a class="tab {% if active_tab == 'network' %}active{% endif %}" href="{{ replay_base }}/network">Network</a>
+  <a class="tab {% if active_tab == 'calibration' %}active{% endif %}" href="{{ replay_base }}/calibration">Calibration</a>
+
+  {% if replay %}
+  <a class="tab {% if active_tab == 'graph' %}active{% endif %}" href="{{ replay_base }}/graph">Node graph</a>
+  <a class="tab {% if active_tab == 'packets' %}active{% endif %}" href="{{ replay_base }}/packets">Packets</a>
+  {% else %}
   <a class="tab" href="http://{{ request.host.split(':')[0] }}:{{ monitor_port }}/" target="_blank">Node graph</a>
+
+  {% endif %}
+  {% endif %}
+  {% if record_available or offline or replay %}
+  <a class="tab {% if active_tab == 'replays' %}active{% endif %}" href="/replays">Replays</a>
+  {% endif %}
+  {% if record_available and not replay %}{% include "record_button.html" %}{% endif %}
 </div>
+{% if replay %}{% include "player.html" %}{% endif %}
 <div class="content">{% block body %}{% endblock %}</div>
 </body>
 </html>

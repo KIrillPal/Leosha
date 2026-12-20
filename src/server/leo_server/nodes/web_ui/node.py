@@ -56,7 +56,8 @@ class WebUi(Node):
         control = self.create_publisher(String, "/leo/calibration/control", 1)
         self.create_subscription(String, "/leo/calibration/feedback", calibration.receive, 1)
         self.create_timer(0.05, lambda: calibration.tick(control))
-        app = create_app(self._state, self._publish, calibration)
+        self._camera_pub = self.create_publisher(String, "/leo/camera/settings", _LATCHED)
+        app = create_app(self._state, self._publish, calibration, config.client["camera"], config)
         thread = threading.Thread(
             target=lambda: app.run(host=config.web_ui["host"], port=int(config.web_ui["port"]), threaded=True, use_reloader=False),
             name="web",
@@ -77,6 +78,9 @@ class WebUi(Node):
             self._mode_client.call_async(request)
             return
         message = String()
+        if kind == "camera":
+            self._camera_pub.publish(String(data=json.dumps(payload)))
+            return
         if kind == "input":
             message.data = json.dumps(payload)
             self._input_pub.publish(message)

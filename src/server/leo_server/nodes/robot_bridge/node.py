@@ -91,6 +91,8 @@ class RobotBridge(Node):
         self._joint_pub = self.create_publisher(JointState, "/joint_states", 10)
         self._imu_pub = self.create_publisher(Imu, "/imu", 10)
         self._imu_data = self.create_publisher(String, "/leo/imu/data", 1)
+        self._camera_settings = None
+        self.create_subscription(String, "/leo/camera/settings", self._configure_camera, _LATCHED)
         self._imu_settings = None
         self._imu_id = None
         self.create_subscription(String, "/leo/imu/settings", self._configure_imu, 1)
@@ -110,9 +112,27 @@ class RobotBridge(Node):
         self.create_timer(0.01, self._poll)
         self.create_timer(0.02, self._repeat_command)
         self.create_timer(1.0, self._publish_stats)
+        from leo_server.recording import Recorder, directory
+        from copy import deepcopy
+        def snapshot():
+            # Only runtime settings. Never archive DuckDNS credentials.
+            return deepcopy({key: getattr(config, key) for key in
+                             ("network", "client", "geometry", "modes", "odometry",
+                              "slam_toolbox", "vision", "web_ui", "monitor")})
+        self._link.recorder = Recorder(directory(config.path), snapshot, self._link.traffic)
+        for topic in ("/leo/mode", "/teleop/input", "/leo/ui", "/leo/imu/settings",
+                      "/leo/camera/settings", "/leo/calibration/control", "/leo/robot_ip_set"):
+            self.create_subscription(String, topic,
+                                     lambda msg, name=topic: self._link.recorder.emit(name, msg.data), 20)
+        from rcl_interfaces.msg import Log
+        self.create_subscription(Log, "/rosout", self._on_log, 100)
         self._link.start(self._on_hello)
         self._duckdns = DuckDns.start_from(config.duckdns, self.get_logger(), server_ip)
         self.get_logger().info("robot bridge listening")
+
+    def _on_log(self, msg):
+        if msg.level >= 30:
+            self._link.recorder.emit("error", dict(node=msg.name, level=msg.level, message=msg.msg))
 
     def _on_hello(self, hello, server_time_ns: int) -> bytes:
         self._adopt(getattr(hello, "local_ip", ""))
@@ -127,6 +147,9 @@ class RobotBridge(Node):
         if not is_ipv4(ip):
             ip = self._link.last_peer
         self._link.set_robot_ip(ip)
+
+    def _configure_camera(self, message):
+        self._camera_settings = json.loads(message.data)
 
     def _configure_imu(self, message):
         self._imu_settings = json.loads(message.data)
@@ -189,6 +212,7 @@ class RobotBridge(Node):
             server_time_ns=self.get_clock().now().nanoseconds,
             calibration={"preview": preview, "saved": self._saved},
             imu_settings=self._imu_settings,
+            camera_settings=self._camera_settings,
             wheel_target="idle" if inhibit_drive or now >= self._wheel_until else self._wheel,
             speed_mps=0.0 if inhibit_drive else self._speed,
             steering_rad=0.0 if inhibit_drive else self._steer,

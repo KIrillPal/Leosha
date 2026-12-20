@@ -43,6 +43,13 @@ class Command:
     calibration: dict | None = None
     wheel_target: str | None = None
     imu_settings: dict | None = None
+    camera_settings: dict | None = None
+
+
+def valid_camera_settings(data):
+    return (isinstance(data, dict) and set(data) == {"exposure_time", "analogue_gain"}
+            and type(data["exposure_time"]) is int and 100 <= data["exposure_time"] <= 100000
+            and type(data["analogue_gain"]) in (int, float) and 1 <= data["analogue_gain"] <= 10)
 
 
 @dataclass
@@ -78,6 +85,7 @@ class Telemetry:
     modules: dict[str, bool] = field(default_factory=dict)
     calibration_feedback: dict | None = None
     imu: dict | None = None
+    diagnostics: dict | None = None
 
 
 def pack_hello(hello: Hello) -> bytes:
@@ -145,6 +153,7 @@ def pack_command(command: Command) -> bytes:
             "calibration": command.calibration,
             "wheel_target": command.wheel_target,
             "imu_settings": command.imu_settings,
+            "camera_settings": command.camera_settings,
             "seq": int(command.seq),
             "server_time_ns": int(command.server_time_ns),
             "speed_mps": float(command.speed_mps),
@@ -162,6 +171,7 @@ def unpack_command(payload: bytes) -> Command:
         calibration=data.get("calibration"),
         wheel_target=data.get("wheel_target"),
         imu_settings=data.get("imu_settings"),
+        camera_settings=data.get("camera_settings"),
         seq=int(data["seq"]),
         server_time_ns=int(data["server_time_ns"]),
         speed_mps=float(data["speed_mps"]),
@@ -210,6 +220,7 @@ def pack_telemetry(packet: Telemetry) -> tuple[bytes, bytes]:
         "jpeg_bytes": len(packet.jpeg),
         "calibration_feedback": packet.calibration_feedback,
         "imu": packet.imu,
+        "diagnostics": packet.diagnostics,
         "modules": {str(name): bool(ok) for name, ok in packet.modules.items()},
     }
     return msgpack.packb(header, **_PACK), bytes(packet.jpeg)
@@ -258,6 +269,7 @@ def unpack_telemetry(header: bytes, jpeg: bytes) -> Telemetry:
         ground_truth=ground,
         calibration_feedback=data.get("calibration_feedback"),
         imu=data.get("imu"),
+        diagnostics=data.get("diagnostics"),
         modules=_modules_from(data.get("modules")),
     )
 

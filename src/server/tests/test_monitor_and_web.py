@@ -123,6 +123,46 @@ def test_lidar_api_sends_null_for_empty_bins():
     assert lidar_payload(None)["ranges"] == []
 
 
+def test_camera_sliders_without_drive_control():
+    from unittest.mock import Mock
+    from leo_protocol.protocol import Command, pack_command, unpack_command
+    from leo_client.hardware.camera import Camera
+
+    published = []
+    state = UiState(["pause"], "localhost")
+    client = create_app(state, lambda k, v: published.append((k, v))).test_client()
+    settings = dict(exposure_time=12500, analogue_gain=3.5)
+    for invalid in [None, [], {}, dict(settings, exposure_time=100001),
+                    dict(settings, analogue_gain=True), dict(settings, analogue_gain=.9),
+                    dict(settings, w=True)]:
+        assert client.post("/api/camera", json=invalid).status_code == 400
+    assert not published
+    for exposure, gain in [(100, 1), (100000, 10), (12500, 3.5)]:
+        data = dict(exposure_time=exposure, analogue_gain=gain)
+        assert client.post("/api/camera", json=data).status_code == 200
+        assert published[-1] == ("camera", data)
+    html = client.get("/teleop").data
+    assert b'value="12.5"' in html and b'value="3.5"' in html
+    command = Command(1, 2, 0, 0, 0, 0, camera_settings=published[-1][1])
+    received = unpack_command(pack_command(command)).camera_settings
+    camera = Camera(dict(width=640, height=480, fps=30))
+    sensor = Mock()
+    for _ in range(3):
+        camera.configure_manual(received)
+        camera._apply_controls(sensor)
+    sensor.set_controls.assert_called_once_with(
+        {"AeEnable": False, "ExposureTime": 12500, "AnalogueGain": 3.5,
+         "FrameDurationLimits": (33333, 33333)})
+    assert b'max="100"' in html
+    camera.configure_manual(dict(settings, exposure_time=100000))
+    camera._apply_controls(sensor)
+    assert sensor.set_controls.call_args.args[0]["ExposureTime"] == 100000
+    assert camera.frame_period == .1005
+    camera.configure_manual(settings)
+    camera._apply_controls(sensor)
+    assert camera.frame_period == .033333
+
+
 def test_web_pages_only_publish():
     sent = []
     state = UiState(["pause", "teleoperation"], "127.0.0.1")
@@ -135,6 +175,11 @@ def test_web_pages_only_publish():
     teleop = client.get("/teleop")
     assert teleop.status_code == 200
     assert b"requestPointerLock" in teleop.data
+    assert teleop.data.count(b"<button ") == 2
+    assert b'id="btnCapture"' in teleop.data
+    assert b"captureBtn.disabled" not in teleop.data
+    assert b"captureBtn.addEventListener('click', captureImage)" in teleop.data
+    assert b"drawImage(videoFeed" in teleop.data
     assert b"Escape" in teleop.data
     lidar = client.get("/lidar").data.decode("utf-8")
     assert "0° is forward, at the top." in lidar

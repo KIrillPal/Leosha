@@ -28,11 +28,16 @@
       .tabs { overflow-x: auto; }
       .content { padding: 10px; }
     }
+    #robotStatus {display:inline-flex;align-items:center;gap:8px;border-radius:20px;padding:8px 12px;font-size:13px;font-weight:600;background:#fffbeb;color:#92400e;white-space:nowrap}
+    #robotStatus:before {content:"";width:8px;height:8px;background:currentColor;border-radius:50%}
+    #robotStatus[data-state="Connected"] {background:#dcfce7;color:#166534}
+    #robotStatus[data-state="Not responding"] {background:#ffe4e6;color:#b91c1c}
   </style>
 </head>
 <body>
 <div class="topbar"><strong>LEO2</strong></div>
 <div class="tabs">
+  <span id="robotStatus" role="status">Checking</span>
   <a class="tab" href="http://__WEB_HOST__:__WEB_PORT__/">Settings</a>
   <a class="tab" href="http://__WEB_HOST__:__WEB_PORT__/teleop">Teleoperation</a>
   <a class="tab" href="http://__WEB_HOST__:__WEB_PORT__/lidar">LiDAR</a>
@@ -156,7 +161,15 @@ function draw(view) {
 }
 
 async function refresh() {
-  const view = await (await fetch("/api/graph")).json();
+  const badge=document.getElementById('robotStatus');
+  let view;
+  try {
+    view = await (await fetch("/api/graph",{cache:'no-store',signal:AbortSignal.timeout(1800)})).json();
+    badge.dataset.state=badge.textContent=view.robot_status||'Waiting';
+  }catch{
+    badge.dataset.state=badge.textContent='Server unavailable';
+    return;
+  }
   show("system", view.system_fps);
   show("client", view.client && view.client.loop);
   show("camera", view.client && view.client.camera);

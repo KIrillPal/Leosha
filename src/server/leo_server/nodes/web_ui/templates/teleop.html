@@ -15,15 +15,22 @@
     .panel { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; border-top: 1px solid #dee2e6; background: #f8f9fa; align-items: center; }
     .teleop-root button { padding: 8px 12px; border: none; border-radius: 6px; color: white; background: #007bff; cursor: pointer; }
     .teleop-root button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .stop-btn { background: #dc3545; }
-    .tracking-btn { background: #28a745; }
-    .tracking-btn.active { background: #dc3545; }
+    .teleop-root .tracking-btn { background: #198754; }
+    .teleop-root .tracking-btn.active { background: #dc3545; }
+    #captureStatus { font-size: 13px; color: #334155; }
+    #captureStatus:empty { display: none; }
+    #captureStatus.error { color: #b91c1c; }
+    .video-container { min-height: 120px; }
+    .camera-setting { flex: 1 1 175px; min-width: 140px; max-width: 300px; margin: 0 4px; font-size: 13px; color: #334155; }
+    .camera-setting output { float: right; font-variant-numeric: tabular-nums; color: #1557b0; }
+    .camera-setting input { display: block; width: 100%; padding: 0; margin: 4px 0 0; accent-color: #2563eb; cursor: pointer; }
+    #cameraError { color: #b91c1c; font-size: 13px; }
+    .desktop-stats { font-size: 13px; margin-left: auto; }
     .mobile-pose { display: none; }
     @media (max-width: 900px) {
         .teleop-root { height: calc(100vh - 140px); }
         .keyboard-status { display: none; }
         #staringOverlay, #centerDot { display: none !important; }
-        .panel button { display: none; }
         .panel .desktop-stats { display: none; }
         .panel .mobile-pose { display: inline; font-weight: 700; }
     }
@@ -31,7 +38,7 @@
 <div class="teleop-root">
     <div class="teleop-title">Robot Head &amp; Car Control</div>
     <div class="video-container" id="videoContainer">
-        <img id="videoFeed" src="/video_feed" alt="Camera Feed">
+        <img id="videoFeed" {% if not replay %}src="/video_feed"{% endif %} alt="Camera Feed">
         <div id="centerDot"></div>
         <canvas id="staringOverlay"></canvas>
         <div class="keyboard-status">
@@ -43,15 +50,18 @@
         </div>
     </div>
     <div class="panel">
-        <button type="button" id="btnForward">Forward (W)</button>
-        <button type="button" id="btnBackward">Backward (S)</button>
-        <button type="button" id="btnLeft">Left (A)</button>
-        <button type="button" id="btnRight">Right (D)</button>
-        <button type="button" id="btnStop" class="stop-btn">Stop</button>
-        <button type="button" id="btnReset">Reset Head</button>
         <button type="button" id="trackingBtn" class="tracking-btn" disabled>Enable Control</button>
-        <button type="button" id="btnAddFace">Add Face</button>
-        <button type="button" id="btnCapture">Capture Image</button>
+        <button type="button" id="btnCapture" aria-keyshortcuts="C" title="Download the camera frame (C)">Capture Image</button>
+        <label class="camera-setting" for="exposure">Exposure
+            <output id="exposureValue" for="exposure"></output>
+            <input id="exposure" type="range" min="0.1" max="100" step="0.1" value="{{ camera.exposure_time / 1000 }}">
+        </label>
+        <label class="camera-setting" for="gain">Gain
+            <output id="gainValue" for="gain"></output>
+            <input id="gain" type="range" min="1" max="10" step="0.1" value="{{ camera.analogue_gain }}">
+        </label>
+        <span id="cameraError" role="status" hidden></span>
+        <span id="captureStatus" role="status"></span>
         <span class="desktop-stats">
             Position: X=<span id="posX">0</span> Y=<span id="posY">0</span> |
             <span id="staringMeta"></span>
@@ -74,7 +84,99 @@ const centerDot = document.getElementById('centerDot');
 const trackingBtn = document.getElementById('trackingBtn');
 const controlStatus = document.getElementById('controlStatus');
 const keyBoxes = {w: keyW, a: keyA, s: keyS, d: keyD, shift: keyShift};
-const driveButtons = [btnForward, btnBackward, btnLeft, btnRight, btnStop, btnReset, btnAddFace, btnCapture];
+const captureBtn = document.getElementById('btnCapture');
+const captureStatus = document.getElementById('captureStatus');
+
+const exposureSlider = document.getElementById('exposure');
+const gainSlider = document.getElementById('gain');
+const cameraError = document.getElementById('cameraError');
+let cameraPending = false;
+let sendingCamera = false;
+let cameraTimer;
+
+function showCameraValues() {
+    document.getElementById('exposureValue').value = exposureSlider.valueAsNumber.toFixed(1) + ' ms';
+    document.getElementById('gainValue').value = gainSlider.valueAsNumber.toFixed(1) + '×';
+}
+
+// Serialize requests so an older value cannot overtake the final slider position.
+async function sendCamera() {
+    if (sendingCamera || !cameraPending) return;
+    sendingCamera = true;
+    cameraPending = false;
+    try {
+        const response = await fetch('{{ replay_base }}/api/camera', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                exposure_time: Math.round(exposureSlider.valueAsNumber * 1000),
+                analogue_gain: gainSlider.valueAsNumber,
+            }),
+            signal: AbortSignal.timeout(2000),
+        });
+        if (!response.ok) throw Error();
+        cameraError.hidden = true;
+    } catch {
+        cameraError.textContent = 'Camera settings not sent. Adjust a slider to retry.';
+        cameraError.hidden = false;
+    } finally {
+        sendingCamera = false;
+        if (cameraPending) scheduleCamera();
+    }
+}
+
+function scheduleCamera() {
+    if (cameraTimer) return;
+    cameraTimer = setTimeout(() => {
+        cameraTimer = null;
+        sendCamera();
+    }, 75);
+}
+for (const slider of [exposureSlider, gainSlider]) {
+    slider.addEventListener('input', () => {
+        showCameraValues();
+        cameraPending = true;
+        scheduleCamera();
+    });
+    slider.addEventListener('change', sendCamera);
+}
+showCameraValues();
+
+function captureMessage(text, error = false) {
+    captureStatus.classList.toggle('error', error);
+    captureStatus.textContent = text;
+}
+
+function captureImage() {
+    // MJPEG streams do not finish loading. Use the current decoded frame.
+    if (!videoFeed.naturalWidth || !videoFeed.naturalHeight) {
+        captureMessage('No camera frame available yet.', true);
+        return;
+    }
+    try {
+        const canvas = document.createElement('canvas');
+        canvas.width = videoFeed.naturalWidth;
+        canvas.height = videoFeed.naturalHeight;
+        canvas.getContext('2d').drawImage(videoFeed, 0, 0);
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        canvas.toBlob(blob => {
+            if (!blob) {
+                captureMessage('Could not encode the camera frame.', true);
+                return;
+            }
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = 'Leo-' + stamp + '.png';
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+            captureMessage('Download requested at ' + new Date().toLocaleTimeString());
+        }, 'image/png');
+    } catch {
+        captureMessage('Could not capture the camera frame.', true);
+    }
+}
 
 function paintKey(name, down) {
     const box = keyBoxes[name];
@@ -83,18 +185,13 @@ function paintKey(name, down) {
     box.classList.toggle(name === 'shift' ? 'shift' : 'wasd', down);
 }
 
-function paintButtons() {
-    trackingBtn.disabled = !allowed;
-    driveButtons.forEach((button) => { button.disabled = !tracking; });
-}
-
 function postInput(extra) {
     if (!allowed) return;
     const revision = modeRevision;
     const body = Object.assign({mode_revision: revision, tracking, head_dx: headX, head_dy: headY, action: null}, keys, extra || {});
     headX = 0;
     headY = 0;
-    return fetch('/api/input', {
+    return fetch('{{ replay_base }}/api/input', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(body),
@@ -107,6 +204,7 @@ function postInput(extra) {
 }
 
 function enableControl() {
+    if (window.replayClock) return;
     if (!allowed) return;
     const request = videoContainer.requestPointerLock
         || videoContainer.mozRequestPointerLock
@@ -117,7 +215,6 @@ function enableControl() {
     trackingBtn.classList.add('active');
     controlStatus.textContent = 'Enabled';
     controlStatus.style.color = 'green';
-    paintButtons();
     postInput();
 }
 
@@ -135,34 +232,28 @@ function disableControl() {
     trackingBtn.classList.remove('active');
     controlStatus.textContent = 'Disabled';
     controlStatus.style.color = 'red';
-    paintButtons();
     postInput();
 }
 
-function onPointerLockChange() {
-    pointerLocked = document.pointerLockElement === videoContainer
+function hasVideoLock() {
+    return document.pointerLockElement === videoContainer
         || document.mozPointerLockElement === videoContainer
         || document.webkitPointerLockElement === videoContainer;
+}
+
+function onPointerLockChange() {
+    pointerLocked = hasVideoLock();
     centerDot.style.display = pointerLocked ? 'block' : 'none';
     videoFeed.style.cursor = pointerLocked ? 'none' : 'default';
     if (!pointerLocked && tracking) disableControl();
+    captureMessage(pointerLocked ? 'Click or press C to capture. Esc releases control.' : '');
 }
 
 trackingBtn.addEventListener('click', () => (tracking ? disableControl() : enableControl()));
-btnForward.addEventListener('click', () => { keys.w = true; keys.s = false; paintKey('w', true); paintKey('s', false); });
-btnBackward.addEventListener('click', () => { keys.s = true; keys.w = false; paintKey('s', true); paintKey('w', false); });
-btnLeft.addEventListener('click', () => { keys.a = true; keys.d = false; paintKey('a', true); paintKey('d', false); });
-btnRight.addEventListener('click', () => { keys.d = true; keys.a = false; paintKey('d', true); paintKey('a', false); });
-btnStop.addEventListener('click', () => {
-    ['w', 'a', 's', 'd'].forEach((name) => { keys[name] = false; paintKey(name, false); });
-});
-btnReset.addEventListener('click', () => postInput({action: {type: 'reset_head'}}));
-btnAddFace.addEventListener('click', () => {
-    const name = window.prompt('Face name (optional):', '');
-    if (name === null) return;
-    const action = {type: 'add_face'};
-    if (name.trim()) action.name = name.trim();
-    postInput({action});
+captureBtn.addEventListener('click', captureImage);
+// Pointer lock redirects mouse events to the video instead of the toolbar.
+videoContainer.addEventListener('mousedown', event => {
+    if (event.button === 0 && hasVideoLock()) captureImage();
 });
 
 document.addEventListener('pointerlockchange', onPointerLockChange);
@@ -178,6 +269,10 @@ function driveKey(event) {
 }
 window.addEventListener('blur', () => { if (tracking) disableControl(); });
 document.addEventListener('keydown', (event) => {
+    if (event.code === 'KeyC' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (!event.repeat) captureImage();
+        return;
+    }
     if (event.key === 'Escape') {
         disableControl();
         return;
@@ -206,19 +301,20 @@ function blockControl(reason) {
     allowed = false;
     modeRevision = null;
     disableControl();
-    paintButtons();
+    trackingBtn.disabled = true;
     controlStatus.textContent = reason;
     controlStatus.style.color = '#92400e';
 }
 
 function showStatus(data) {
-    if (!data.mode || !data.mode_revision || data.mode === 'pause') {
+    if (window.replayClock) trackingBtn.disabled = true;
+    else if (!data.mode || !data.mode_revision || data.mode === 'pause') {
         blockControl(data.mode === 'pause' ? 'Paused. Select Teleoperation in Settings.' : 'Mode unavailable.');
     } else if (data.mode_revision !== modeRevision) {
         blockControl('Disabled');
         modeRevision = data.mode_revision;
         allowed = true;
-        paintButtons();
+        trackingBtn.disabled = false;
     }
     const ui = data.ui || {};
     const x = Math.round(Number(ui.x) || 0);
@@ -235,7 +331,7 @@ function showStatus(data) {
 }
 async function refreshStatus() {
     try {
-        const response = await fetch('/api/status', {cache: 'no-store', signal: AbortSignal.timeout(800)});
+        const response = await fetch('{{ replay_base }}/api/status', {cache: 'no-store', signal: AbortSignal.timeout(800)});
         if (!response.ok) throw Error();
         showStatus(await response.json());
     } catch {
@@ -243,7 +339,6 @@ async function refreshStatus() {
     }
     setTimeout(refreshStatus, 200);
 }
-paintButtons();
 refreshStatus();
 </script>
 {% endblock %}
