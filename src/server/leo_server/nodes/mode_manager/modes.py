@@ -87,14 +87,24 @@ class _Pause:
         return {"x": self._head.pan, "y": self._head.tilt}
 
 
+def wheel_target(keys):
+    if not keys.tracking:
+        return "idle"
+    if keys.a == keys.d:
+        return "center"
+    return "left" if keys.a else "right"
+
+
 class _Teleop:
     def __init__(self, cfg: dict, pan: float, tilt: float) -> None:
         limits = limits_from(cfg["client"]["calibration"])
         self._keys = cfg["modes"]["keyboard"]
+        self._limit = cfg["client"]["calibration"]["steering_max_rad"]
         self._head = MouseHead(pan, tilt, cfg["modes"]["mouse"], limits)
 
     def tick(self, sense: Sense) -> Actuation:
-        speed, steer = keyboard_drive(sense.keys, self._keys, sense.yaw_rate, sense.keys.tracking)
+        speed, _ = keyboard_drive(sense.keys, self._keys, sense.yaw_rate, sense.keys.tracking)
+        steer = {"left": -self._limit, "right": self._limit}.get(wheel_target(sense.keys), 0.0)
         pan, tilt = self._head.tick(sense, enabled=sense.keys.tracking)
         return Actuation(speed, steer, pan, tilt)
 
@@ -204,6 +214,19 @@ class ModeController:
         self._behaviour = _build(self.mode, cfg, self.friends, 0.0, 0.0)
         self._restart_slam = False
         self.ui_state: dict = {}
+
+    def update_calibration(self, saved: dict) -> None:
+        cal = self._cfg["client"]["calibration"]
+        old_limits = limits_from(cal)
+        cal.update(saved)
+        limits = limits_from(cal)
+        if limits == old_limits:
+            return
+        # Calibration can start and finish in teleoperation without a mode
+        # change. Rebuild cached limits once, not on every calibration heartbeat.
+        pan = max(limits.pan_min, min(limits.pan_max, self.measured_pan))
+        tilt = max(limits.tilt_min, min(limits.tilt_max, self.measured_tilt))
+        self._behaviour = _build(self.mode, self._cfg, self.friends, pan, tilt)
 
     def set_measured_joints(self, pan_deg: float, tilt_deg: float) -> None:
         self.measured_pan = float(pan_deg)

@@ -1,5 +1,7 @@
 """Exclusive, heartbeat-driven calibration sessions for the web console."""
 import json
+import math
+from collections import deque
 import os
 import secrets
 import tempfile
@@ -13,12 +15,12 @@ from std_msgs.msg import String
 from leo_server.common.config import load_config
 
 
-def save_fields(path, original, changes):
+def save_fields(path, original, changes, group="calibration"):
     # Edit only calibration values, keeping comments and the rest of robot.yaml.
     def child(node, name):
         return next(v for k, v in node.value if k.value == name)
 
-    section = child(child(yaml.compose(original), "client"), "calibration")
+    section = child(child(yaml.compose(original), "client"), group)
     edits = []
     remaining = changes.copy()
     for key, value in section.value:
@@ -56,8 +58,8 @@ def fields(client):
     vertical = servos["face_actuation_range"]
     reverse, neutral, cruise, maximum = cal["speed_throttle"]
     return [
-        ("up", "Upper limit", 0, vertical, tilt + cal["head_tilt_min_deg"]),
-        ("down", "Lower limit", 0, vertical, tilt + cal["head_tilt_max_deg"]),
+        ("up", "Upper limit", 0, vertical, tilt + cal["head_tilt_max_deg"]),
+        ("down", "Lower limit", 0, vertical, tilt + cal["head_tilt_min_deg"]),
         ("left", "Left limit", 0, horizontal, pan + cal["head_pan_max_deg"]),
         ("right", "Right limit", 0, horizontal, pan + cal["head_pan_min_deg"]),
         ("tilt", "Vertical center", 0, vertical, tilt),
@@ -88,13 +90,82 @@ class Calibration:
         self.token = None
         self.last = self.received = self.motor_until = 0
         self.feedback = None
+        self.voltages = deque(maxlen=9000)
+        self.last_voltage = float("-inf")
         self.saved = None
+        self.imu = {}
+        self.imu_received = self.imu_started = 0.
+        self.imu_config = load_config(path).client["imu"]
+        self.publish_imu = None
         self.dirty = False
+
+    def receive_imu(self, message):
+        with self.lock:
+            self.imu = json.loads(message.data)
+            self.imu_received = time.monotonic()
+
+    def imu_snapshot(self):
+        with self.lock:
+            if time.monotonic() - self.imu_received > 0.6:
+                return dict(valid=False, error="No recent IMU telemetry")
+            return self.imu.copy()
+
+    def imu_page(self, changes=None):
+        with self.lock:
+            if changes is not None:
+                if self.token:
+                    raise ValueError("Finish calibration before changing IMU settings.")
+                if not isinstance(changes, dict) or set(changes) != {"sample_hz", "window"}:
+                    raise ValueError("Expected sample_hz and window.")
+                for k, limit in (("sample_hz", 100), ("window", 200)):
+                    if type(changes[k]) is not int or not 1 <= changes[k] <= limit:
+                        raise ValueError(f"{k} must be an integer from 1 to {limit}.")
+                self.save_imu(self.path.read_text(), changes)
+            return dict(settings=self.imu_config, data=self.imu_snapshot())
+
+    def save_imu(self, original, changes):
+        save_fields(self.path, original, changes, "imu")
+        self.imu_config = load_config(self.path).client["imu"]
+        if self.publish_imu:
+            self.publish_imu({k: self.imu_config[k] for k in (
+                "sample_hz", "window", "reference", "gyro_bias", "accel_scale")})
 
     def receive(self, message):
         with self.lock:
             self.feedback = json.loads(message.data)
             self.received = time.monotonic()
+            trace = (self.feedback or {}).get("steering_trace") or []
+            for row in trace:
+                if not isinstance(row, list) or len(row) != 6:
+                    continue
+                if not all((i == 4 and v is None) or
+                           (type(v) in (float, int) and math.isfinite(v)) for i, v in enumerate(row)):
+                    continue
+                if self.voltages and row[0] <= self.voltages[-1][0]:
+                    if self.received - self.last_voltage < 1:
+                        continue
+                    self.voltages.clear()  # Pi rebooted with a new monotonic epoch
+                self.voltages.append(row)
+                self.last_voltage = self.received
+            while self.voltages and self.voltages[0][0] < self.voltages[-1][0] - 70:
+                self.voltages.popleft()
+
+    def voltage_page(self, after):
+        with self.lock:
+            feedback = self.feedback or {}
+            reset = bool(self.voltages and after > self.voltages[-1][0])
+            rows = []
+            for row in reversed(self.voltages):
+                if not reset and row[0] <= after:
+                    break
+                rows.append(row)
+            rows.reverse()
+            live = (time.monotonic() - self.last_voltage < .5
+                    and feedback.get("voltage") is not None and bool(feedback.get("steering_trace")))
+            fault = feedback.get("steering_fault") if time.monotonic() - self.received < .5 else None
+            return dict(live=live, rows=rows, reset=reset, fault=fault,
+                        lockout_enabled=feedback.get("steering_lockout_enabled") if live else None,
+                        outputs=bool(feedback.get("outputs")) and not fault if live else None)
 
     def busy(self):
         with self.lock:
@@ -105,7 +176,25 @@ class Calibration:
             return "Waiting for Teleoperation mode."
         if time.monotonic() - self.received >= 0.5:
             return "No recent feedback from the robot."
-        if not (self.feedback or {}).get("active"):
+        if self.stage == 3:
+            sample = self.imu_snapshot()
+            if not sample.get("valid"):
+                return sample.get("error", "Waiting for IMU")
+            if time.monotonic() - self.imu_started < 2 or not sample.get("calibration"):
+                return "Keep the IMU still for two seconds."
+            return ""
+        feedback = self.feedback or {}
+        passive = feedback.get("outputs") is False
+        if self.stage == 1:
+            # Passive clients report active=False even with live ADC telemetry.
+            voltage = feedback.get("voltage")
+            if type(voltage) not in (int, float) or not 0.1 <= voltage <= 3.2:
+                return "Waiting for a valid A0 reading."
+            if passive:
+                return ""
+        if passive:
+            return "Actuators disabled. Skip this step to continue."
+        if not feedback.get("active"):
             return "Waiting for the robot to confirm calibration."
         return ""
 
@@ -148,6 +237,7 @@ class Calibration:
                 self.spec = fields(self.client)
                 self.stage = 0
                 self.points = {}
+                self.skipped = []
                 self.home()
                 self.token = secrets.token_urlsafe(24)
             elif not self.token or self.token != data.get("token"):
@@ -156,11 +246,19 @@ class Calibration:
             waiting = self.waiting_reason()
             ready = not waiting
             feedback = self.feedback or {}
-            voltage = feedback.get("voltage") if ready and self.stage == 1 else None
             if op == "cancel":
                 self.finish()
                 return {"done": True}
             if op == "reset":
+                self.home()
+            if op == "skip":
+                if self.stage != data.get("stage"):
+                    raise ValueError("Step changed. Reload calibration.")
+                if self.stage == 2 and (now < self.motor_until or feedback.get("motor")):
+                    raise ValueError("Stop the motor test first.")
+                self.skipped.append(self.stage)
+                self.points.clear()
+                self.stage += 1
                 self.home()
             if op in ("try", "set"):
                 if waiting:
@@ -169,12 +267,18 @@ class Calibration:
                     raise ValueError("Step changed. Reload calibration.")
                 if now < self.motor_until or feedback.get("motor", False):
                     raise ValueError("Wait for the motor to stop.")
-                if self.stage == 1:
+                if self.stage == 3:
+                    if op != "set":
+                        raise ValueError("Only Set or Skip is available for IMU.")
+                    candidate = self.imu_snapshot().get("calibration")
+                    if not candidate or set(candidate) != {"gyro_bias", "reference", "accel_scale"}:
+                        raise ValueError("No current calibration sample.")
+                    self.save_imu(self.original, candidate)
+                    self.stage += 1
+                elif self.stage == 1:
                     if op != "set" or data.get("point") != len(self.points):
                         raise ValueError("Wheel step changed.")
-                    if voltage is None or not 0.1 <= voltage <= 3.2:
-                        raise ValueError("Waiting for a valid A0 reading.")
-                    self.record_wheel(round(voltage, 4))
+                    self.record_wheel(round(feedback["voltage"], 4))
                 else:
                     spec = self.spec[:7] if self.stage == 0 else self.spec[7:]
                     values = validated(spec, data["values"])
@@ -182,10 +286,16 @@ class Calibration:
                         self.attempt(data["key"], values)
                     else:
                         self.commit(self.settings(values))
-            if self.stage == 3:
+            if self.stage == 4:
                 self.finish()
-                return {"done": True}
+                return {"done": True, "skipped": self.skipped}
+            if self.stage == 3 and op in ("set", "skip"):
+                self.imu_started = now
+            waiting = self.waiting_reason()
+            ready = not waiting
+            voltage = feedback.get("voltage") if ready and self.stage == 1 else None
             return dict(token=self.token, stage=self.stage, spec=self.spec, points=self.points,
+                        skipped=self.skipped, imu=self.imu_snapshot() if self.stage == 3 else None,
                         voltage=voltage, ready=ready, waiting=waiting,
                         moving=now < self.motor_until or (ready and feedback.get("motor", False)))
 
@@ -195,6 +305,8 @@ class Calibration:
             self.motor_until = time.monotonic() + 1
             self.preview.update(pulse=secrets.token_hex(12), power=value)
             return
+        if key in ("up", "down", "tilt"):
+            self.check_tilt(values)
         self.preview["rate"] = values["rate"]
         if key == "rate":
             if not values["right"] < values["pan"] < values["left"]:
@@ -203,16 +315,22 @@ class Calibration:
         axis = "tilt" if key in ("up", "down", "tilt") else "pan"
         self.preview[axis] = value
 
+    @staticmethod
+    def check_tilt(v):
+        if not v["down"] < v["tilt"] < v["up"]:
+            raise ValueError("Use lower limit < vertical center < upper limit.")
+
     def settings(self, v):
         if self.stage == 2:
             curve = [v[k] for k in ("reverse", "neutral", "cruise", "maximum")]
             if not all(a < b for a, b in zip(curve, curve[1:])):
                 raise ValueError("Use reverse < neutral < normal forward < maximum forward.")
             return {"speed_throttle": curve}
-        if not v["up"] < v["tilt"] < v["down"] or not v["right"] < v["pan"] < v["left"]:
-            raise ValueError("Use upper < vertical center < lower and right < horizontal center < left.")
+        self.check_tilt(v)
+        if not v["right"] < v["pan"] < v["left"]:
+            raise ValueError("Use right < horizontal center < left.")
         return dict(head_tilt_zero_deg=v["tilt"], head_pan_zero_deg=v["pan"],
-                    head_tilt_min_deg=v["up"] - v["tilt"], head_tilt_max_deg=v["down"] - v["tilt"],
+                    head_tilt_min_deg=v["down"] - v["tilt"], head_tilt_max_deg=v["up"] - v["tilt"],
                     head_pan_min_deg=v["right"] - v["pan"], head_pan_max_deg=v["left"] - v["pan"],
                     head_speed_deg_s=v["rate"])
 

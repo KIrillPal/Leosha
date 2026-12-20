@@ -29,7 +29,7 @@ def _apply(points: np.ndarray, dx: float, dy: float, yaw: float) -> np.ndarray:
     return np.stack((x, y), axis=1)
 
 
-def match_scans(previous: np.ndarray, current: np.ndarray, seed: tuple[float, float, float], iters: int, outlier_m: float):
+def match_scans(previous: np.ndarray, current: np.ndarray, seed: tuple[float, float, float], iters: int, outlier_m: float, *, strict: bool = False):
     """Return robot motion (dx, dy, dyaw) that maps the new scan onto the previous one."""
     if len(previous) < 10 or len(current) < 10:
         return None
@@ -66,4 +66,14 @@ def match_scans(previous: np.ndarray, current: np.ndarray, seed: tuple[float, fl
         pose = pose + delta
         if float(np.linalg.norm(delta)) < 1e-4:
             break
+    if strict:
+        # Acceleration magnifies registration errors. Reject weak overlap,
+        # unconstrained directions (e.g. a single wall), and poor fits.
+        if good.sum() < max(18, .45 * len(current)) or not np.isfinite(pose).all():
+            return None
+        eigenvalues = np.linalg.eigvalsh(jacobian.T @ jacobian)
+        if eigenvalues[0] < .001 * eigenvalues[-1] or np.median(np.abs(residual)) > .03:
+            return None
+        if np.linalg.norm(delta) > .005:
+            return None
     return float(pose[0]), float(pose[1]), math.atan2(math.sin(float(pose[2])), math.cos(float(pose[2])))

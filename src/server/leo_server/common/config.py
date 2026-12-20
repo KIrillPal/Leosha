@@ -102,6 +102,8 @@ def _calibration(value, path: str) -> dict:
         "head_tilt_min_deg": _FLOAT,
         "head_tilt_max_deg": _FLOAT,
     }
+    if "steering_lockout_enabled" in _mapping(value, path):
+        spec["steering_lockout_enabled"] = _BOOL
     for key in ("head_speed_deg_s", "wheel_center_v", "wheel_left_v", "wheel_right_v"):
         if key in _mapping(value, path):
             spec[key] = _FLOAT
@@ -174,7 +176,19 @@ def _lidar(value, path: str) -> dict:
 
 
 def _imu(value, path: str) -> dict:
-    return _section(_mapping(value, path), {"enabled": _BOOL}, path)
+    import math
+    defaults = dict(port="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", baudrate=115200,
+                    sample_hz=25, window=5, gyro_bias=[0.,0.,0.], reference=[1.,0.,0.,0.], accel_scale=1.)
+    result = _section({**defaults, **_mapping(value, path)}, dict(
+        enabled=_BOOL, port=_STR, baudrate=_INT, sample_hz=_INT, window=_INT,
+        gyro_bias=_floats, reference=_floats, accel_scale=_FLOAT), path)
+    q, bias = result["reference"], result["gyro_bias"]
+    if not (1 <= result["sample_hz"] <= 100 and 1 <= result["window"] <= 200
+            and result["baudrate"] > 0 and result["port"].startswith("/dev/")
+            and len(q) == 4 and abs(math.hypot(*q)-1) < .001
+            and len(bias) == 3 and math.hypot(*bias) <= 5 and .9 <= result["accel_scale"] <= 1.12):
+        raise ConfigError(f"Invalid {path} settings or calibration")
+    return result
 
 
 def _positive(value, path: str) -> float:

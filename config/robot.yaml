@@ -33,15 +33,17 @@ client:
   calibration:
     # Piecewise map from commanded speed to motor throttle.
     # 0 m/s lands on the motor's neutral throttle, not on 0.
-    wheel_center_v: 1.654
-    wheel_left_v: 1.258
-    wheel_right_v: 1.98
-    head_speed_deg_s: 60
+    wheel_center_v: 0.96
+    wheel_left_v: 0.5755
+    wheel_right_v: 1.3084
+    head_speed_deg_s: 180
     speed_mps: [-0.2, 0.0, 0.4, 0.7]
     speed_throttle: [-0.12, 0.05, 0.35, 0.4]
     steering_max_rad: 0.5
     steering_max_throttle: 1.0
     steering_invert: true
+    # Keep steering available after an external deflection. Pulse limits still apply.
+    steering_lockout_enabled: false
     head_pan_zero_deg: 135
     head_tilt_zero_deg: 15
     head_pan_min_deg: -135
@@ -95,7 +97,14 @@ client:
     blind_max_m: 0.12
     intensity_enabled: true
   imu:
-    enabled: false
+    enabled: true
+    port: "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+    baudrate: 115200
+    sample_hz: 25
+    window: 5
+    gyro_bias: [0.0, 0.0, 0.0]
+    reference: [1.0, 0.0, 0.0, 0.0]
+    accel_scale: 1.0
 
 geometry:
   wheelbase_m: 0.16

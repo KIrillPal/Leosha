@@ -140,6 +140,19 @@ def test_web_pages_only_publish():
     assert "0° is forward, at the top." in lidar
     assert "ctx.arc(" in lidar
     assert client.post("/api/mode", json={"mode": "teleoperation"}).status_code == 200
-    assert client.post("/api/input", json={"w": True}).status_code == 200
+    # A mode request alone is not confirmation from mode_manager.
+    assert b'class="tracking-btn" disabled' in teleop.data
+    assert client.post("/api/input", json={"w": True}).status_code == 409
+    assert not any(kind == "input" for kind, _ in sent)
+    state.note_mode("teleoperation")
+    revision = client.get("/api/status").get_json()["mode_revision"]
+    data = {"mode_revision": revision, "tracking": True, "w": True}
+    assert client.post("/api/input", json=data).status_code == 200
+    count = len(sent)
+    state.note_mode("pause")
+    assert client.post("/api/input", json=data).status_code == 409
+    state.note_mode("teleoperation")
+    assert client.post("/api/input", json=data).status_code == 409
+    assert len(sent) == count
     assert ("mode", "teleoperation") in sent
     assert sent[-1][0] == "input"

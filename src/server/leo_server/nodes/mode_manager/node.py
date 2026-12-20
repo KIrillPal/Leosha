@@ -19,7 +19,7 @@ from std_srvs.srv import Trigger
 from leo_server.common.config import config_from_env
 from leo_server.common.drive import drive_type, fill_drive
 from leo_server.common.heartbeat import Heartbeat
-from leo_server.nodes.mode_manager.modes import MODES, Actuation, Keys, ModeController, ScanView, Sense
+from leo_server.nodes.mode_manager.modes import MODES, Actuation, Keys, ModeController, ScanView, Sense, wheel_target
 from leo_server.nodes.mode_manager.slam_process import SlamProcess
 
 
@@ -34,6 +34,8 @@ class ModeManager(Node):
         self._slam = SlamProcess(config.slam_toolbox, config.root / "logs")
         self._heartbeat = Heartbeat(self)
         self._keys = Keys()
+        self._keys_until = 0.0
+        self._wheel_pub = self.create_publisher(String, "/leo/steering/target", 1)
         self._persons: list = []
         self._frame_id = 0
         self._frame_w = int(config.modes["tracking"]["frame_width_fallback"])
@@ -66,7 +68,7 @@ class ModeManager(Node):
         data = json.loads(message.data)
         saved = data.get("saved")
         if saved:
-            self._config.client["calibration"].update(saved)
+            self._controller.update_calibration(saved)
         if not data["active"]:
             self._restore_mode()
         elif data["expires"] > time.monotonic():
@@ -112,12 +114,13 @@ class ModeManager(Node):
         self._mode_pub.publish(message)
 
     def _on_input(self, message: String) -> None:
-        if self._previous_mode is not None:
+        if self._controller.mode == "pause" or self._previous_mode is not None:
             return
         try:
             payload = json.loads(message.data)
         except json.JSONDecodeError:
             return
+        self._keys_until = time.monotonic() + 0.30
         self._keys = Keys(
             w=bool(payload.get("w")),
             a=bool(payload.get("a")),
@@ -161,6 +164,14 @@ class ModeManager(Node):
         latency = 0.0
         if self._vision_stamp:
             latency = max(0.0, (now_msg.nanoseconds - self._vision_stamp) / 1e6)
+        if self._controller.mode in ("teleoperation", "teleop_slam"):
+            if time.monotonic() >= self._keys_until or self._previous_mode is not None:
+                self._keys = Keys()
+            target = wheel_target(self._keys)
+        else:
+            target = None
+        self._wheel_pub.publish(String(data=json.dumps(
+            dict(target=target, until=time.monotonic() + 0.15))))
         command = self._controller.tick(
             Sense(
                 dt=max(0.0, dt),

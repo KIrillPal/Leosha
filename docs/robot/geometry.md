@@ -60,10 +60,10 @@ With parallel reference axes at the neutral pose:
 B → pan                      (+0.09025, 0, +0.09905) m
 pan → tilt                   (−0.02000, 0, +0.01580) m
 tilt → front lens            (+0.07193, +0.00084, +0.00379) m
-p = p_pan + Rz(pan) · (d_pan_tilt + Ry(tilt) · d_tilt_lens)
+p = p_pan + Rz(pan) · (d_pan_tilt + Ry(-tilt) · d_tilt_lens)
 ```
 
-Pan rotates about the vertical axis and tilt about the transverse axis. Positive rotation about +Y pitches +X downward. Verify the sign on the assembly. The steering output shaft is transverse. The motor and center shaft are longitudinal. Locate the camera's optical center and add `camera_optical_frame` with Z forward, X right, and Y down. Measure the lidar scan-plane height and the IMU die axes separately.
+Pan rotates about the vertical axis and tilt about the transverse axis. Positive rotation about +Y pitches +X downward. Leo reports positive head tilt upward, so the camera transform uses the negative of that joint angle. The steering output shaft is transverse. The motor and center shaft are longitudinal. Locate the camera's optical center and add `camera_optical_frame` with Z forward, X right, and Y down. Measure the lidar scan-plane height and the IMU die axes separately.
 
 ## Steering and odometry
 

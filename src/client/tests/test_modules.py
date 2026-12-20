@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
+import pytest
 
 from leo_client.calibration import throttle_from_speed
 from leo_client.hardware.camera import Camera
@@ -65,12 +66,23 @@ def test_camera_start_skips_run_when_disconnected(monkeypatch):
     assert camera.check() is False
 
 
-def test_lidar_rediscovers_port_after_failed_start(monkeypatch):
-    lidar = Lidar(CFG["lidar"])
+def test_lidar_rediscovers_port_after_failed_start(monkeypatch, tmp_path):
+    port = tmp_path / "cp2102"
+    first, second = tmp_path / "ttyUSB1", tmp_path / "ttyUSB0"
+    first.touch()
+    second.touch()
+    port.symlink_to(first)
+    lidar = Lidar(dict(CFG["lidar"], port=str(port)))
     sdk = Mock()
-    sdk.lidarPortList.side_effect = [{}, {"ydlidar1": "/dev/ttyUSB0"}]
+    sdk.lidarPortList.return_value = {"ydlidar2": str(first)}
     missing, attached = Mock(), Mock()
-    missing.initialize.return_value = False
+    def renumber():
+        port.unlink()
+        port.symlink_to(second)
+        lidar.imu_port = str(first)
+        return False
+
+    missing.initialize.side_effect = renumber
     sdk.CYdLidar.side_effect = [missing, attached]
     monkeypatch.setitem(__import__("sys").modules, "ydlidar", sdk)
     monkeypatch.setattr(lidar, "_configure", Mock())
@@ -87,16 +99,34 @@ def test_lidar_rediscovers_port_after_failed_start(monkeypatch):
 
     missing.turnOn.assert_not_called()
     missing.disconnecting.assert_called_once()
-    lidar._configure.assert_called_with(sdk, attached, "/dev/ttyUSB0")
+    lidar._configure.assert_called_with(sdk, attached, str(port))
+    sdk.lidarPortList.assert_not_called()
     assert lidar.latest() is sample
     attached.turnOff.assert_called_once()
     attached.disconnecting.assert_called_once()
 
 
-def test_lidar_releases_stalled_device(monkeypatch):
-    lidar = Lidar(CFG["lidar"])
+def test_lidar_never_opens_imu_or_unrelated_usb(tmp_path):
     sdk = Mock()
-    sdk.lidarPortList.return_value = {"ydlidar1": "/dev/ttyUSB0"}
+    port = tmp_path / "lidar"
+    imu = tmp_path / "imu"
+    imu.touch()
+    sdk.lidarPortList.return_value = {"ydlidar2": str(imu)}
+    lidar = Lidar(dict(CFG["lidar"], port=str(port)))
+    lidar.imu_port = str(imu)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        lidar._capture(sdk)
+    port.symlink_to(imu)
+    with pytest.raises(RuntimeError, match="IMU"):
+        lidar._capture(sdk)
+    sdk.CYdLidar.assert_not_called()
+
+
+def test_lidar_releases_stalled_device(monkeypatch, tmp_path):
+    port = tmp_path / "lidar"
+    port.touch()
+    lidar = Lidar(dict(CFG["lidar"], port=str(port)))
+    sdk = Mock()
     laser = sdk.CYdLidar.return_value
     laser.doProcessSimple.return_value = False
     monkeypatch.setattr(lidar, "_configure", Mock())

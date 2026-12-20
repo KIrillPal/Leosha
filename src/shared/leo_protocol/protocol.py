@@ -19,6 +19,7 @@ HANDSHAKE_PORT = 5551
 # Wire names for modules whose samples the server can drop.
 LIDAR = "lidar"
 CAMERA = "camera"
+IMU = "IMU"
 
 _PACK = {"use_bin_type": True}
 
@@ -40,6 +41,8 @@ class Command:
     head_pan_deg: float
     head_tilt_deg: float
     calibration: dict | None = None
+    wheel_target: str | None = None
+    imu_settings: dict | None = None
 
 
 @dataclass
@@ -74,6 +77,7 @@ class Telemetry:
     ground_truth: tuple[float, float, float] | None
     modules: dict[str, bool] = field(default_factory=dict)
     calibration_feedback: dict | None = None
+    imu: dict | None = None
 
 
 def pack_hello(hello: Hello) -> bytes:
@@ -139,6 +143,8 @@ def pack_command(command: Command) -> bytes:
     return msgpack.packb(
         {
             "calibration": command.calibration,
+            "wheel_target": command.wheel_target,
+            "imu_settings": command.imu_settings,
             "seq": int(command.seq),
             "server_time_ns": int(command.server_time_ns),
             "speed_mps": float(command.speed_mps),
@@ -154,6 +160,8 @@ def unpack_command(payload: bytes) -> Command:
     data = msgpack.unpackb(payload, raw=False)
     return Command(
         calibration=data.get("calibration"),
+        wheel_target=data.get("wheel_target"),
+        imu_settings=data.get("imu_settings"),
         seq=int(data["seq"]),
         server_time_ns=int(data["server_time_ns"]),
         speed_mps=float(data["speed_mps"]),
@@ -201,6 +209,7 @@ def pack_telemetry(packet: Telemetry) -> tuple[bytes, bytes]:
         "ground_truth": truth,
         "jpeg_bytes": len(packet.jpeg),
         "calibration_feedback": packet.calibration_feedback,
+        "imu": packet.imu,
         "modules": {str(name): bool(ok) for name, ok in packet.modules.items()},
     }
     return msgpack.packb(header, **_PACK), bytes(packet.jpeg)
@@ -248,6 +257,7 @@ def unpack_telemetry(header: bytes, jpeg: bytes) -> Telemetry:
         fps_telemetry=float(data["fps_telemetry"]),
         ground_truth=ground,
         calibration_feedback=data.get("calibration_feedback"),
+        imu=data.get("imu"),
         modules=_modules_from(data.get("modules")),
     )
 

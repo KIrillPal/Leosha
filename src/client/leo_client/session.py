@@ -9,6 +9,7 @@ on a two-second sine ramp.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sys
 import threading
@@ -31,7 +32,7 @@ from leo_client.link import ClientLink, local_ipv4_toward
 from leo_client.modules import CAMERA, LIDAR, MOTOR, WHEEL_SERVO, format_modules, fresh
 from leo_client.rates import Rate
 from leo_client.watchdog import Watchdog
-from leo_protocol.protocol import Command, Hello, Telemetry
+from leo_protocol.protocol import Command, Hello, Telemetry, IMU
 
 LOGGER = logging.getLogger("leo.client")
 
@@ -193,6 +194,11 @@ class Session:
         self._cal = client_cfg["calibration"]
         from leo_client.hardware.bench import Bench
         self._bench = Bench(self._cal, servos, route is None)
+        self._imu = None
+        if client_cfg.get("imu", {}).get("enabled") and self._bench.available:
+            from leo_client.hardware.imu import Imu
+            self._imu = Imu(client_cfg["imu"])
+            lidar.imu_port = self._imu.cfg["port"]
         self._camera = camera
         self._lidar = lidar
         self._servos = servos
@@ -204,6 +210,7 @@ class Session:
         self._have_command = False
         self._command_speed = 0.0
         self._command_steer = 0.0
+        self._gpio_steering = False
         self._held_pan = 0.0
         self._held_tilt = 0.0
         self._applied_speed = 0.0
@@ -228,10 +235,14 @@ class Session:
         telemetry_thread = None
         deadline = time.monotonic() + duration_sec if duration_sec > 0.0 else None
         try:
+            if self._imu:
+                self._imu.start()
             self._camera.start()
             self._lidar.start()
             self._servos.start()
             self._report_modules()
+            # Lidar initialization may take longer than the silence timeout.
+            self._phase.heard()
             command_thread = threading.Thread(target=self._command_loop, name="commands", daemon=True)
             telemetry_thread = threading.Thread(target=self._telemetry_loop, name="telemetry", daemon=True)
             command_thread.start()
@@ -251,7 +262,8 @@ class Session:
                 telemetry_thread.join(timeout=1.0)
             if interrupted:
                 console.write(console.parking_line())
-            self._bench.close()
+            if self._imu:
+                self._imu.close()
             self._servos.close()
             self._camera.close()
             self._lidar.close()
@@ -262,6 +274,8 @@ class Session:
         while not self._stop.is_set():
             started = time.monotonic()
             command = self._link.poll_command()
+            if self._imu and command is not None:
+                self._imu.configure(command.imu_settings)
             self._watch_link(command)
             self._apply(command, period, throttle_from_speed(0.0, self._cal))
             self._loop_rate.tick()
@@ -293,6 +307,11 @@ class Session:
             self._command_steer = command.steering_rad
             self._held_pan = command.head_pan_deg
             self._held_tilt = command.head_tilt_deg
+        steering = getattr(self._servos, "steering", None)
+        if command is not None and steering is not None:
+            target = command.wheel_target
+            self._gpio_steering = target is not None
+            steering.command(None if (command.calibration or {}).get("preview") else target)
         if self._bench.handle(command, dt):
             self._applied_speed = self._applied_steer = 0.0
             return
@@ -316,7 +335,7 @@ class Session:
         if wheel_down:
             steer = 0.0
         self._applied_speed, self._applied_steer = speed, steer
-        steer_throttle = 0.0 if wheel_down else steering_throttle(steer, self._cal)
+        steer_throttle = 0.0 if wheel_down or self._gpio_steering else steering_throttle(steer, self._cal)
         self._servos.apply(
             throttle_from_speed(speed, self._cal),
             steer_throttle,
@@ -353,6 +372,8 @@ class Session:
             states[LIDAR] = bool(self._lidar.check())
         if self._sensor_on(CAMERA):
             states[CAMERA] = bool(self._camera.check())
+        if self._imu:
+            states[IMU] = self._imu.snapshot()["valid"]
         states.update(self._servo_states())
         return states
 
@@ -397,6 +418,9 @@ class Session:
         scan = self._lidar.latest()
         jpeg, frame_stamp, width, height = self._camera.latest()
         self._refresh_modules(scan, jpeg, frame_stamp)
+        imu = self._imu.snapshot() if self._imu else None
+        if imu:
+            self._modules[IMU] = imu["valid"]
         if self._modules.get(LIDAR) is False:
             scan = None
         if self._modules.get(CAMERA) is False:
@@ -428,7 +452,8 @@ class Session:
             head_tilt_deg=tilt,
             steering_rad=self._applied_steer,
             speed_mps=self._applied_speed,
-            gyro_z=None,
+            imu=imu,
+            gyro_z=math.radians(imu["gyro"][2]) if imu and imu["valid"] else None,
             fps_loop=self._loop_rate.value,
             fps_camera=self._camera_rate.value,
             fps_lidar=self._lidar_rate.value,
@@ -522,13 +547,37 @@ def _dial_ms(count: int, timeout_ms: int, first_sec: float | None, budget_sec: f
     return [max(1, int(round(item * 1000))) for item in seconds if item > 0]
 
 
+def reconnect(host, server, sim_world, addresses, known_ip, wait_limit):
+    """Retry the working endpoint without DNS, then check alternate addresses."""
+    probe = min(known_ip, wait_limit)
+    LOGGER.info("reconnecting to %s", host)
+    try:
+        return open_link(host, sim_world, addresses, search_budget_sec=probe)
+    except Exception as exc:
+        LOGGER.warning("reconnect to %s failed: %s", host, exc)
+        if is_ipv4(server.strip()) or wait_limit <= probe:
+            raise
+    # Keep trying the known host frequently even with a long address book.
+    return open_link(server, sim_world, addresses, skip_ip=host,
+                     search_budget_sec=min(known_ip, wait_limit - probe))
+
+
 def _sleep_rest(started: float, budget_sec: float) -> None:
     pause = budget_sec - (time.monotonic() - started)
     if pause >= 0.05:
         time.sleep(pause)
 
 
-def open_session(server: str, sim_world: str, show: bool, route: bool, duration_sec: float, addresses: str | None = None) -> None:
+def open_session(server: str, sim_world: str, show: bool, route: bool, duration_sec: float, addresses: str | None = None, *, actuators: bool = True) -> None:
+    from contextlib import nullcontext
+    from leo_client.hardware.steering import persistent_filter
+
+    # Always persist on physical client exit, including when discovery fails.
+    with (nullcontext() if sim_world else persistent_filter()) as state:
+        _run_sessions(server, sim_world, show, route, duration_sec, addresses, state, actuators)
+
+
+def _run_sessions(server, sim_world, show, route, duration_sec, addresses, state, actuators):
     console.write(console.robot_initializing_line())
     waiting_timeout, known_ip, wait_limit = link_timing()
     lost_wait = LostWait()
@@ -538,15 +587,7 @@ def open_session(server: str, sim_world: str, show: bool, route: bool, duration_
         started = time.monotonic()
         try:
             if lost_wait.host:
-                remaining = max(0.0, wait_limit - lost_wait.elapsed)
-                link, reply = open_link(
-                    server,
-                    sim_world,
-                    addresses,
-                    first_timeout_sec=None,
-                    search_budget_sec=remaining,
-                    skip_ip=lost_wait.host,
-                )
+                link, reply = reconnect(lost_wait.host, server, sim_world, addresses, known_ip, wait_limit)
             else:
                 link, reply = open_link(
                     server,
@@ -558,16 +599,8 @@ def open_session(server: str, sim_world: str, show: bool, route: bool, duration_
             lost_wait.stop()
             console.write(console.connected_line(link.host))
         except Exception as exc:
-            if lost_wait.host:
-                LOGGER.warning("search failed (%s)", exc)
-                remaining = wait_limit - lost_wait.elapsed
-                if remaining > 0:
-                    time.sleep(remaining)
-                lost_wait.stop()
-                lost_wait.start(line=console.no_connection_line)
-            else:
-                LOGGER.warning("search failed (%s)", exc)
-                _sleep_rest(started, wait_limit)
+            LOGGER.warning("search failed (%s)", exc)
+            _sleep_rest(started, min(1.0, known_ip) if lost_wait.host else wait_limit)
             continue
         reason = "done"
         try:
@@ -580,7 +613,7 @@ def open_session(server: str, sim_world: str, show: bool, route: bool, duration_
             wait_limit = float(client_cfg["wait_limit_sec"])
             network_ports = reply["ports"]
             link.open_streams(int(network_ports["telemetry_port"]), int(network_ports["command_port"]))
-            camera, lidar, servos, body = _devices(sim_world, reply.get("sim"), client_cfg, show)
+            camera, lidar, servos, body = _devices(sim_world, reply.get("sim"), client_cfg, show, state, actuators)
             played = _Route(reply["sim"]["route"]) if route and reply.get("sim") else None
             if body is not None:
                 body.start()
@@ -598,7 +631,7 @@ def open_session(server: str, sim_world: str, show: bool, route: bool, duration_
             return
 
 
-def _devices(sim_world: str, sim_cfg: dict | None, client_cfg: dict, show: bool):
+def _devices(sim_world: str, sim_cfg: dict | None, client_cfg: dict, show: bool, state, actuators):
     if sim_world:
         if sim_cfg is None:
             raise RuntimeError("server did not send a sim world")
@@ -607,12 +640,14 @@ def _devices(sim_world: str, sim_cfg: dict | None, client_cfg: dict, show: bool)
         camera, lidar, servos, body = build_sim(sim_cfg, client_cfg["calibration"], show)
         return camera, lidar, servos, body
     from leo_client.hardware.camera import Camera
+    from leo_client.hardware.steering import Steering
     from leo_client.hardware.lidar import Lidar
     from leo_client.hardware.servos import Servos
 
     return (
         Camera(client_cfg["camera"]),
         Lidar(client_cfg["lidar"]),
-        Servos(client_cfg["servos"], client_cfg["calibration"]),
+        Servos(client_cfg["servos"], client_cfg["calibration"], enabled=actuators,
+               steering=Steering(client_cfg["calibration"], state, enabled=actuators)),
         None,
     )

@@ -17,6 +17,22 @@ def _sense(**kwargs):
     return Sense(**base)
 
 
+def test_teleop_full_lock_release_and_disabled_control(tmp_path):
+    from leo_server.nodes.mode_manager.modes import wheel_target
+    robot = _controller(tmp_path)
+    robot.set_mode("teleoperation")
+    limit = CFG.client["calibration"]["steering_max_rad"]
+    for keys, target, angle in [
+        (Keys(a=True), "idle", 0),
+        (Keys(tracking=True, a=True), "left", -limit),
+        (Keys(tracking=True, d=True), "right", limit),
+        (Keys(tracking=True), "center", 0),
+        (Keys(tracking=True, a=True, d=True), "center", 0),
+    ]:
+        assert wheel_target(keys) == target
+        assert robot.tick(_sense(keys=keys, yaw_rate=5)).steering_rad == angle
+
+
 def test_mode_switch_restarts_slam_and_keeps_the_head(tmp_path):
     robot = _controller(tmp_path)
     robot.set_measured_joints(30.0, 12.0)

@@ -50,16 +50,25 @@ class ClientLink:
         self._hello.send(pack_hello(hello))
         return unpack_reply(self._hello.recv())
 
+    @staticmethod
+    def _heartbeat(stream):
+        # Drop half-open TCP connections after a Wi-Fi outage on either peer.
+        stream.setsockopt(zmq.HEARTBEAT_IVL, 500)
+        stream.setsockopt(zmq.HEARTBEAT_TIMEOUT, 2000)
+        stream.setsockopt(zmq.HEARTBEAT_TTL, 2000)
+
     def open_streams(self, telemetry_port: int, command_port: int) -> None:
         self._telemetry = self._ctx.socket(zmq.PUB)
         self._telemetry.setsockopt(zmq.SNDHWM, 4)
         self._telemetry.setsockopt(zmq.LINGER, 0)
+        self._heartbeat(self._telemetry)
         self._telemetry.connect(f"tcp://{self._host}:{telemetry_port}")
         self._commands = self._ctx.socket(zmq.SUB)
         self._commands.setsockopt(zmq.SUBSCRIBE, b"")
         self._commands.setsockopt(zmq.CONFLATE, 1)
         self._commands.setsockopt(zmq.RCVHWM, 1)
         self._commands.setsockopt(zmq.LINGER, 0)
+        self._heartbeat(self._commands)
         self._commands.bind(f"tcp://0.0.0.0:{command_port}")
 
     def send(self, packet: Telemetry) -> None:

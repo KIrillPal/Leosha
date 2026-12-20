@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block body %}
+<style>
+.imu {display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;max-width:1450px;margin:auto}
+.imu h2,.imu h3,.imu p {margin:0 0 10px}
+.imu .readout {font-variant-numeric:tabular-nums}
+.imu .screen {background:#0b1528;color:#eff6ff;display:flex;flex-direction:column;padding:18px;border-radius:12px;min-width:0}
+.imu .top,.imu .values,.imu .row {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.imu .values {text-align:center;justify-content:space-around;font-size:13px;color:#b9c9de}
+.imu .values b {display:block;color:white;font:600 clamp(17px,3vw,34px) monospace}
+.imu #pose {width:100%;height:clamp(230px,39vh,460px)}
+.imu #graph {width:100%;height:140px}
+.imu .dim {font-size:13px;color:#a6bad2}
+.imu .tag {border-radius:8px;padding:6px 10px;background:#233551;font-size:13px}
+.imu #health {color:#fecaca;max-width:65%;overflow-wrap:anywhere}
+.imu #health.live {color:#6ee7b7}
+.imu table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.imu td,.imu th {padding:8px 0;text-align:right;border-bottom:1px solid #e5e7eb}
+.imu th:first-child {text-align:left}
+.imu input {width:84px;box-sizing:border-box}
+.imu .row {margin:14px 0}
+.imu .row label {margin:0}
+.imu .hint {line-height:1.55;font-size:13px}
+.imu .key {font-weight:bold;letter-spacing:2px}
+.imu .accel {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}
+.imu .accel > div {background:#13253e;padding:12px 14px;border-radius:10px}
+.imu .accel b {display:block;font:600 26px monospace;margin:5px 0}
+.imu .accel small {display:block;color:#b9c9de;line-height:1.45}
+.imu #linear {color:#6ee7b7}
+.imu #planar {color:#7dd3fc}
+@media(max-width:480px){.imu .accel{grid-template-columns:1fr}}
+.imu .rule {border-top:1px solid #233551;margin:18px 0 12px}
+@media(max-width:850px){.imu{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="imu readout">
+ <section class="screen">
+  <div class="top"><strong>Yahboom · YB-MRA02</strong><span id="health" class="tag">Waiting for IMU</span></div>
+  <canvas id="pose" aria-label="Artificial horizon and relative heading"></canvas>
+  <div class="values"><div>Roll<b id="roll">—</b></div><div>Pitch<b id="pitch">—</b></div><div>Yaw<b id="yaw">—</b></div></div>
+  <div class="accel">
+   <div>IMU acceleration &middot; m/s&sup2;<b id="linear">&mdash;</b>
+    <small>3D magnitude, gravity removed</small><small id="components"></small></div>
+   <div>LiDAR acceleration &middot; m/s&sup2;<b id="planar">&mdash;</b>
+    <small>Planar magnitude, scan matching</small><small id="scanStatus">Waiting for LiDAR</small></div>
+  </div>
+  <div class="rule"></div>
+  <div class="top"><span class="dim">Angular velocity · °/s</span><span class="key"><span style="color:#fb9586">X</span> <span style="color:#6ee7b7">Y</span> <span style="color:#7dd3fc">Z</span></span></div>
+  <canvas id="graph" aria-label="Three-axis gyroscope history, last 15 seconds"></canvas>
+  <div class="top dim"><span>−15 s</span><span id="scale"></span><span>Now</span></div>
+ </section>
+ <aside>
+  <div class="card">
+   <h3>Sensor readings</h3>
+   <table><thead><tr><th>Axis</th><th>Accel · g</th><th>Gyro · °/s</th></tr></thead><tbody id="axes"></tbody></table>
+   <div class="row"><span>Temperature</span><strong id="temp">—</strong></div>
+   <div class="row"><span>Valid input rate</span><strong id="rate">—</strong></div>
+   <div class="row"><span>Window fill</span><strong id="fill">—</strong></div>
+   <div class="row"><span>Rejected frames</span><strong id="bad">—</strong></div>
+   <div class="hint" id="detail"></div>
+  </div>
+  <form class="card" id="settings">
+   <h3>Sampling</h3>
+   <div class="row"><label for="hz">Sample rate (Hz)</label><input id="hz" type="number" min="1" max="100" step="1" required></div>
+   <div class="row"><label for="windowSize">Average (samples)</label><input id="windowSize" type="number" min="1" max="200" step="1" required></div>
+   <p class="hint">The Pi samples up to the sensor’s input rate. Use 1 sample for no smoothing. The chart shows the latest readings at up to 10 Hz.</p>
+   <button type="submit">Apply</button> <a href="/calibration">Calibrate</a>
+   <p id="result" role="status"></p>
+  </form>
+ </aside>
+</div>
+<script>
+const byId=id=>document.getElementById(id);
+let historyIMU=[], initialized=false, lastId=null;
+function canvas(id) {
+  const view=byId(id), dpr=window.devicePixelRatio || 1, w=view.clientWidth, h=view.clientHeight;
+  view.width=w*dpr; view.height=h*dpr;
+  const c=view.getContext('2d'); c.scale(dpr,dpr); c.font='12px monospace'; c.textAlign='center';
+  return [c,w,h];
+}
+function draw(d) {
+  const [c,w,h]=canvas('pose'), rad=Math.PI/180, r=Math.min(w*.42,h*.43);
+  c.translate(w/2,h/2); c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.strokeStyle='#435573';c.stroke();
+  if(d) {
+    c.save();c.clip();c.rotate(-d.angles[0]*rad);c.translate(0,r*d.angles[1]/60);
+    c.fillStyle='#17567d';c.fillRect(-3*r,-3*r,6*r,3*r);
+    c.fillStyle='#604936';c.fillRect(-3*r,0,6*r,3*r);
+    c.fillStyle='#e2e8f0';c.fillRect(-2*r,-1,4*r,2);
+    for(let i=-90;i<=90;i+=10) if(i) {
+      const y=-r*i/60; c.fillRect(-r*.21,y,r*.42,1);c.fillText(i,r*.32,y+4);
+    }
+    c.restore();c.fillStyle='#fcd34d';
+    for(const dir of [-1,1]) c.fillRect(dir*r*.18,-2,dir*r*.45,4);
+    c.beginPath();c.arc(0,0,4,0,Math.PI*2);c.fill();
+    c.rotate(d.angles[2]*rad);c.beginPath();c.moveTo(0,-r-9);c.lineTo(-7,-r+6);c.lineTo(7,-r+6);c.fill();
+  } else {c.fillStyle='#9fb4ce'; c.fillText('No live pose',0,4)}
+  const [g,a,b]=canvas('graph'), now=performance.now();
+  historyIMU=historyIMU.filter(p=>now-p.t<=15000);
+  const top=Math.max(1,...historyIMU.flatMap(p=>p.g.map(Math.abs)));
+  byId('scale').textContent='±'+top.toFixed(1)+' °/s';
+  g.fillStyle='#293e59';for(let i=0;i<5;i++)g.fillRect(0,i*(b-1)/4,a,1);
+  ['#fb9586','#6ee7b7','#7dd3fc'].forEach((col,k)=>{
+    g.beginPath();g.strokeStyle=col;g.lineWidth=1.6;
+    let prev=-Infinity;
+    for(const p of historyIMU){
+      const x=a*(1-(now-p.t)/15000),y=b*(.5-.46*p.g[k]/top);
+      if(p.t-prev>1200)g.moveTo(x,y);else g.lineTo(x,y);prev=p.t;
+    }
+    g.stroke();
+  });
+}
+function display(raw,lidar) {
+  const d=raw.valid?raw:null, a=d?.linear_mps2;
+  const format=v=>Number.isFinite(v)?v.toFixed(2):'\u2014';
+  byId('linear').textContent=a?format(Math.hypot(...a)):'\u2014';
+  byId('components').textContent=a?a.map((v,i)=>'XYZ'[i]+' '+format(v)).join('  '):'No linear acceleration data';
+  byId('planar').textContent=format(lidar?.planar_mps2);
+  byId('scanStatus').textContent=lidar?.window_s?
+    'Live \u00b7 '+lidar.window_s.toFixed(2)+' s window':lidar?.status || 'No scan data';
+  byId('health').textContent=d?'Live':raw.error || 'Waiting for IMU';
+  byId('health').className='tag'+(d?' live':'');
+  if(d && lastId!==d.id){historyIMU.push({t:performance.now(),g:d.gyro});lastId=d.id}
+  ['roll','pitch','yaw'].forEach((id,i)=>byId(id).textContent=d?d.angles[i].toFixed(1)+'°':'—');
+  byId('axes').innerHTML=['X','Y','Z'].map((k,i)=>'<tr><th>'+k+'</th><td>'+(d?d.acceleration[i].toFixed(3):'—')+'</td><td>'+(d?d.gyro[i].toFixed(2):'—')+'</td></tr>').join('');
+  byId('temp').textContent=d?.temperature!=null?d.temperature.toFixed(1)+' °C':'—';
+  byId('fill').textContent=d?d.samples+' / '+d.window:'—';
+  byId('rate').textContent=d?d.raw_hz.toFixed(1)+' Hz':'—';
+  const e=raw.errors;
+  byId('bad').textContent=e?e.invalid+e.checksum+e.length:'—';
+  byId('detail').textContent=e?'Checksum '+e.checksum+' · Length '+e.length+' · Values '+e.invalid:'';
+  draw(d);
+}
+async function refresh(){
+  try{
+    const response=await fetch('/api/imu',{cache:'no-store',signal:AbortSignal.timeout(1800)});
+    if(!response.ok)throw Error();
+    const {settings,data,lidar}=await response.json();
+    if(!initialized){byId('hz').value=settings.sample_hz;byId('windowSize').value=settings.window;initialized=true}
+    display(data,lidar);
+  }catch{display({error:'Server unavailable'})}
+  setTimeout(refresh,100);
+}
+byId('settings').onsubmit=async e=>{
+  e.preventDefault();
+  try{
+    const r=await fetch('/api/imu',{method:'POST',headers:{'Content-Type':'application/json','X-Leo-IMU':'1'},
+      body:JSON.stringify({sample_hz:byId('hz').valueAsNumber,window:byId('windowSize').valueAsNumber})});
+    const v=await r.json();byId('result').textContent=r.ok?'Saved to robot.yaml.':v.error;
+  }catch{byId('result').textContent='Could not save settings.'}
+};
+refresh();
+</script>
+{% endblock %}

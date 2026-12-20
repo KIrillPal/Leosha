@@ -24,7 +24,8 @@ def render(pose: tuple[float, float, float], pan_deg: float, tilt_deg: float, si
     height = int(sim_cfg["camera_height"])
     fov = math.radians(float(sim_cfg["camera_fov_deg"]))
     look = pose[2] + math.radians(pan_deg)
-    horizon = int(height * 0.5 - tilt_deg * 1.2)
+    # Looking up puts the horizon lower in the image (pixel Y grows down).
+    horizon = int(height * 0.5 + tilt_deg * 1.2)
     horizon = max(0, min(height - 1, horizon))
     image = np.zeros((height, width, 3), dtype=np.uint8)
     image[:horizon, :] = (70, 90, 110)

@@ -7,6 +7,7 @@
   .bench nav {display:flex;gap:8px;margin:20px 0}
   .bench nav span {flex:1;padding:10px 0;border-bottom:3px solid #d5dbe5;color:#596475}
   .bench nav .current {color:#1d4ed8;border-color:#2563eb;font-weight:bold}
+  .bench nav .skipped {border-color:#94a3b8;color:#64748b;font-style:italic}
   .bench nav .complete {border-color:#15803d}
   .bench .field {display:grid;grid-template-columns:1fr 112px 132px;gap:12px;align-items:center;border-top:1px solid #e5e7eb;padding:12px 0}
   .bench input {width:100%;box-sizing:border-box;font-variant-numeric:tabular-nums}
@@ -25,14 +26,14 @@
 <dialog id="notice" aria-labelledby="warning">
   <h2 id="warning">Start robot calibration?</h2>
   <p>Leo will switch to Teleoperation and restore the previous mode when calibration ends. Try moves the head or runs the drive motor for one second. Lift the drive wheels off the ground, secure the robot and keep hands clear of moving parts.</p>
-  <p>Move the steering by hand only during the Wheels step. Set saves each completed stage to robot.yaml.</p>
+  <p>The Wheels step also works with actuators disabled. Move the steering by hand only during this step. Set saves the completed stage to robot.yaml. Skip leaves that stage unchanged, including all three wheel points.</p>
   <button class="secondary" id="decline">Cancel</button>
   <button id="agree">I understand, start</button>
   <p id="reason" class="status-bad" role="alert"></p>
 </dialog>
 <section class="bench" hidden id="bench">
   <header><h1>Calibration</h1><strong id="link"></strong></header>
-  <nav><span>Head</span><span>Wheels</span><span>Motor</span></nav>
+  <nav><span>Head</span><span>Wheels</span><span>Motor</span><span>IMU</span></nav>
   <div class="card">
     <h2 id="title"></h2>
     <p id="guide" class="hint"></p>
@@ -40,7 +41,7 @@
     <p role="status" id="message"></p>
     <footer>
       <button id="cancel" class="secondary">Exit calibration</button>
-      <div class="actions"><button id="stop" class="stop">Stop test</button><button id="set">Set</button></div>
+      <div class="actions"><button id="stop" class="stop">Stop test</button><button id="skip" class="secondary">Skip</button><button id="set">Set</button></div>
     </footer>
   </div>
 </section>
@@ -59,15 +60,20 @@ function render(data) {
   stage = data.stage;
   point = Object.keys(data.points).length;
   document.querySelectorAll('.bench nav span').forEach((tab,i) =>
-    tab.className = i === stage ? 'current' : i < stage ? 'complete' : '');
-  el('title').textContent = ['Head position and speed', wheelNames[point], 'Drive motor'][stage];
+    tab.className = data.skipped?.includes(i) ? 'skipped' : i === stage ? 'current' : i < stage ? 'complete' : '');
+  el('title').textContent = ['Head position and speed', wheelNames[point], 'Drive motor', 'IMU reference and bias'][stage];
   el('guide').textContent = [
-    'Use absolute servo angles. Upper < vertical center < lower. Right < horizontal center < left. Try holds the selected angle. Test speed between center and the left limit.',
+    'Use absolute servo angles. Larger angles raise the head. Lower limit < vertical center < upper limit. Right < horizontal center < left. Try holds the selected angle. Test speed between center and the left limit.',
     'Move the wheels by hand to the indicated position. Hold still and press Set. All three readings are saved together.',
-    'Throttle ranges from −1 to 1. Try runs for one second, then returns to the saved neutral. Keep the drive wheels raised.'
+    'Throttle ranges from −1 to 1. Try runs for one second, then returns to the saved neutral. Keep the drive wheels raised.',
+    'Keep the robot completely still at its reference orientation for at least two seconds. Set stores the zero orientation, gyroscope bias and acceleration scale. No settings are written to the sensor.'
   ][stage];
   el('fields').replaceChildren();
-  el('stop').hidden = stage === 1;
+  el('stop').hidden = stage === 1 || stage === 3;
+  if (stage === 3) {
+    el('fields').innerHTML = '<p id="imuState"></p><p class="hint" id="imuBias"></p>';
+    return;
+  }
   if (stage === 1) {
     el('fields').innerHTML = '<output id="volts"></output><progress id="meter" max="3.3"></progress><p id="captures"></p>';
     el('captures').textContent = Object.values(data.points).map((v,i)=>wheelNames[i]+' '+v.toFixed(3)+' V').join(' · ');
@@ -94,11 +100,11 @@ function update(data) {
   if (data.done) {
     token = null;
     el('fields').replaceChildren();
-    el('title').textContent = 'Calibration saved';
-    el('guide').textContent = 'Head, wheel and motor settings are saved in robot.yaml. Returning to the previous mode.';
+    el('title').textContent = 'Calibration complete';
+    el('guide').textContent = 'Skipped stages are unchanged. Returning to the previous mode.';
     el('link').textContent = '';
-    el('set').hidden = el('stop').hidden = true;
-    document.querySelectorAll('.bench nav span').forEach(tab=>tab.className='complete');
+    el('skip').hidden = el('set').hidden = el('stop').hidden = true;
+    document.querySelectorAll('.bench nav span').forEach((tab,i)=>tab.className=data.skipped?.includes(i)?'skipped':'complete');
     el('cancel').textContent = 'Return to settings';
     message('');
     return;
@@ -110,7 +116,13 @@ function update(data) {
     el('volts').textContent = data.voltage == null ? 'Waiting for A0' : data.voltage.toFixed(3)+' V';
     el('meter').value = data.voltage ?? 0;
   }
-  document.querySelectorAll('.bench .try').forEach(b=>b.disabled = data.moving);
+  if (stage === 3) {
+    const imu = data.imu, fixed = a => a.map(x=>x.toFixed(3)).join(' / ');
+    el('imuState').textContent = imu?.valid ? 'Roll / pitch / yaw  ' + fixed(imu.angles) + ' °' : 'Waiting for valid IMU data';
+    el('imuBias').textContent = imu?.calibration ? 'Gyro bias  ' + fixed(imu.calibration.gyro_bias) + ' °/s' : 'Waiting for a stationary sample';
+  }
+  el('skip').disabled = !!data.moving;
+  document.querySelectorAll('.bench .try').forEach(b=>b.disabled = !data.ready || data.moving);
   el('set').disabled = !data.ready || data.moving || (stage===1 && data.voltage==null);
 }
 function reconnect(data) {
@@ -172,6 +184,7 @@ el('notice').oncancel = el('decline').onclick = ()=>location.href='/';
 el('agree').onclick = ()=>send('begin');
 el('cancel').onclick = ()=>token ? send('cancel') : location.href='/';
 el('stop').onclick = ()=>send('reset');
+el('skip').onclick = ()=>send('skip');
 el('set').onclick = ()=>send('set');
 window.addEventListener('pagehide',()=>{if(token) requestAction('cancel',null,true);});
 el('notice').showModal();

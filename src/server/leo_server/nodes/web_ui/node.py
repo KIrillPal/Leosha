@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import threading
+import time
 
 import rclpy
 from nav_msgs.msg import OccupancyGrid
@@ -20,6 +21,7 @@ from leo_server.common.heartbeat import Heartbeat
 from leo_server.nodes.mode_manager.modes import MODES
 from leo_server.nodes.web_ui.app import UiState, create_app
 from leo_server.nodes.web_ui.map_image import grid_png
+from leo_server.nodes.web_ui.motion import LidarAcceleration
 
 _LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 
@@ -29,6 +31,7 @@ class WebUi(Node):
         super().__init__("web_ui")
         self._state = UiState(list(MODES), config.network["robot_ip"], float(config.web_ui["reply_timeout_sec"]))
         self._state.monitor_port = int(config.monitor["port"])
+        self._lidar_accel = LidarAcceleration(config.odometry, config.geometry)
         self._heartbeat = Heartbeat(self)
         self._input_pub = self.create_publisher(String, "/teleop/input", 10)
         self._ip_pub = self.create_publisher(String, "/leo/robot_ip_set", 10)
@@ -47,6 +50,9 @@ class WebUi(Node):
         self.create_timer(1.0, self._heartbeat.tick)
         from leo_server.nodes.web_ui.calibration import Calibration
         calibration = Calibration(config.path, self._state)
+        settings = self.create_publisher(String, "/leo/imu/settings", 1)
+        calibration.publish_imu = lambda cfg: settings.publish(String(data=json.dumps(cfg)))
+        self.create_subscription(String, "/leo/imu/data", calibration.receive_imu, 1)
         control = self.create_publisher(String, "/leo/calibration/control", 1)
         self.create_subscription(String, "/leo/calibration/feedback", calibration.receive, 1)
         self.create_timer(0.05, lambda: calibration.tick(control))
@@ -103,8 +109,7 @@ class WebUi(Node):
             self._state.robot_ip = ip
 
     def _on_mode(self, message: String) -> None:
-        with self._state.lock:
-            self._state.mode = message.data
+        self._state.note_mode(message.data)
 
     def _on_ui(self, message: String) -> None:
         with self._state.lock:
@@ -119,10 +124,13 @@ class WebUi(Node):
             self._state.jpeg = bytes(message.data)
 
     def _on_scan(self, message: LaserScan) -> None:
+        acceleration = self._lidar_accel.update(message)
         step = max(1, len(message.ranges) // 360)
         intensities = list(message.intensities)
         sampled = intensities[::step] if len(intensities) == len(message.ranges) else []
         with self._state.lock:
+            if acceleration is not None:
+                self._state.lidar_accel = (time.monotonic(), acceleration)
             self._state.scan = {
                 "angle_min": float(message.angle_min),
                 "angle_increment": float(message.angle_increment) * step,

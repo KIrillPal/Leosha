@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block body %}
+<style>
+#scope{--ink:#f3f5e9;--dim:#b3bbaa;--lime:#d6f25c;background:#10150f;color:var(--ink);border-radius:16px;padding:clamp(14px,2vw,28px);max-width:1450px;margin:auto;font:14px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+#scope header,#scope footer,#scope .tools,#scope .legend{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+#scope h1{font-size:13px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim);margin:0 0 6px}
+#scope .big{font:600 clamp(36px,5vw,58px)/1.1 monospace;color:var(--lime)}
+#scope .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 24px;color:var(--dim)}
+#scope b{display:block;color:var(--ink);font:500 17px/1.6 monospace;white-space:nowrap}
+#scope .tools{justify-content:flex-end;gap:6px}
+#scope button{font:inherit;background:#1c241a;color:var(--ink);border-radius:18px;border:1px solid #434c3b;padding:6px 12px}
+#scope button.active{background:var(--lime);color:#182010}
+#scope button:hover{border-color:var(--lime)}
+#scope .legend{margin:20px 0 10px;justify-content:flex-start;gap:16px}
+#scope .legend label{display:flex;gap:4px;align-items:center;font-weight:500;cursor:pointer;margin:0}
+#scope input{accent-color:currentColor}
+#scope .stage{position:relative;background:#192017;border-radius:12px;overflow:hidden}
+#scope canvas{width:100%;height:clamp(275px,48vh,580px);display:block;cursor:crosshair}
+#scope footer{color:var(--dim);margin-top:12px;line-height:1.5}
+#scope #hint{position:absolute;background:#0b100af5;border:1px solid #58634b;border-radius:8px;white-space:pre;padding:10px;pointer-events:none;font:13px/1.6 monospace}
+#scope #link{color:#ffb49a;margin-bottom:9px}
+#scope #link.live{color:var(--lime)}
+#scope #fault{background:#402322;color:#ffcdc1;padding:12px 16px;border-radius:10px;margin-top:12px;overflow-wrap:anywhere}
+#scope #link::before{content:"";display:inline-block;background:currentColor;border-radius:50%;width:8px;height:8px;margin-right:7px}
+@media(max-width:600px){ #scope .stats{gap:6px 12px}#scope b{font-size:15px}#scope .tools{justify-content:flex-start}}
+</style>
+<section id="scope">
+<header>
+ <div><h1>Steering potentiometer &middot; A0</h1><div class="big"><span id="volts">&mdash;</span> V</div></div>
+ <div class="stats">
+  <div>Raw A0<b id="raw"></b></div><div>Median (5)<b id="median"></b></div><div>Target<b id="goal"></b></div>
+  <div>Minimum<b id="min"></b></div><div>Maximum<b id="max"></b></div><div>Last pulse<b id="pulse"></b></div>
+ </div>
+ <div><div id="link" role="status">Connecting</div><div class="tools">
+  <button data-window="10">10 s</button><button data-window="30" class="active">30 s</button><button data-window="60">60 s</button>
+  <button id="scale">0&ndash;3.3 V</button><button id="freeze">Freeze</button>
+ </div></div>
+</header>
+<div id="fault" role="alert" hidden></div>
+<div id="legend" class="legend"></div>
+<div class="stage"><canvas id="plot" aria-label="Steering voltage and pulse history"></canvas><div hidden id="hint"></div></div>
+<footer><span>Controller voltage after Kalman filtering. The controller also checks the median.</span><span id="detail"></span></footer>
+<footer>Pulse markers show commanded PWM duration. Sampling pauses during each pulse and settling. Freeze affects the chart only.</footer>
+</section>
+<script>
+const el=id=>document.getElementById(id), plot=el('plot'), ctx=plot.getContext('2d');
+const series=['Time','Raw A0','Median','Kalman','Target','PWM'];
+const color=['','#90afdb','#60d8bf','#d6f25c','#ffba71','#f495ca'];
+const show=[false,true,true,true,true,true];
+const fmt=v=>Number.isFinite(v)?v.toFixed(4):'\u2014';
+const ms=v=>v?Math.abs(v)+' ms':'\u2014';
+let rows=[], seconds=30, full=false, frozen=null, hover=null, fault=null;
+for(let i=1;i<=5;i++){
+ const l=document.createElement('label'), box=document.createElement('input');
+ l.style.color=color[i];box.type='checkbox';box.checked=show[i];
+ box.onchange=()=>{show[i]=box.checked;draw()};
+ l.append(box,series[i]);el('legend').append(l);
+}
+for(const b of document.querySelectorAll('#scope [data-window]')) b.onclick=()=>{
+ seconds=Number(b.dataset.window);
+ for(const a of document.querySelectorAll('#scope [data-window]'))a.classList.toggle('active',a===b);
+ draw();
+};
+el('scale').onclick=()=>{full=!full;el('scale').classList.toggle('active',full);el('scale').textContent=full?'Auto':'0\u20133.3 V';draw()};
+el('freeze').onclick=()=>{
+ frozen=frozen?null:{rows:rows.slice(),live,outputs};
+ el('freeze').textContent=frozen?'Resume':'Freeze';el('freeze').classList.toggle('active',!!frozen);showVoltageStatus(fault);draw();
+};
+let live=false,outputs=null,offline=false;
+function showVoltageStatus(fault){
+ const warning=el('fault');
+ warning.hidden=!fault;
+ warning.textContent=fault?'Steering stopped: '+fault+'. '+(live?'A0 monitoring continues.':'A0 unavailable.'):'';
+ el('link').textContent=offline?'Server unavailable':frozen?'Chart frozen':!live?'No recent A0 readings':
+   fault?'Live A0 / Steering blocked':outputs?'Live A0 / Steering enabled':'Live A0 / Sensors only';
+ el('link').className=!offline&&!frozen&&live&&!fault?'live':'';
+}
+function draw(){
+ const view=frozen||{rows,live,outputs}, last=view.rows.at(-1), end=last?.[0]??0, start=end-seconds;
+ const pts=view.rows.filter(r=>r[0]>=start), current=view.live?last:null;
+
+ ['raw','median','volts','goal'].forEach((id,i)=>el(id).textContent=fmt(current?.[i+1]));
+ const values=pts.map(r=>r[3]);
+ el('min').textContent=fmt(values.length?Math.min(...values):null);
+ el('max').textContent=fmt(values.length?Math.max(...values):null);
+ const pulses=pts.filter(r=>r[5]);
+ el('pulse').textContent=ms(pulses.at(-1)?.[5]);
+ el('detail').textContent=pts.length+' samples / '+pulses.length+' pulses';
+ const w=plot.clientWidth,h=plot.clientHeight,dpr=window.devicePixelRatio||1;
+ if(plot.width!==Math.floor(w*dpr)||plot.height!==Math.floor(h*dpr)){
+   plot.width=Math.floor(w*dpr);plot.height=Math.floor(h*dpr);
+ }
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+ let lo=0,hi=3.3;
+ if(!full&&pts.length){
+   const nums=pts.flatMap(r=>r.slice(1,5).filter((v,i)=>show[i+1]&&Number.isFinite(v)));
+   if(nums.length){lo=Math.min(...nums);hi=Math.max(...nums);const pad=Math.max(.02,(hi-lo)*.15);lo-=pad;hi+=pad}
+ }
+ const x=t=>62+(t-start)/seconds*(w-90),y=v=>24+(hi-v)/(hi-lo)*(h-59);
+ ctx.font='12px monospace';ctx.fillStyle='#b3bbaa';
+ for(let i=0;i<=4;i++){
+   const v=lo+i*(hi-lo)/4,t=start+seconds*i/4;
+   ctx.fillText(v.toFixed(3),9,y(v)+4);
+   ctx.fillText(i===4?(frozen||!current?'End':'Now'):(t-end)+'s',x(t)-15,h-12);
+   ctx.fillStyle='#ffffff18';ctx.fillRect(62,y(v),w-90,1);ctx.fillRect(x(t),24,1,h-59);ctx.fillStyle='#b3bbaa';
+ }
+ for(let i=1;i<=4;i++){
+   if(!show[i])continue;
+   ctx.beginPath();ctx.strokeStyle=color[i];ctx.lineWidth=i===3?2.3:1.3;
+   ctx.setLineDash(i===4?[6,4]:[]);
+   let prev=null;
+   for(const r of pts){
+     if(!Number.isFinite(r[i])){prev=null;continue}
+     if(!prev||r[0]-prev[0]>.18||(i===4&&prev[i]!==r[i]))ctx.moveTo(x(r[0]),y(r[i]));
+     else ctx.lineTo(x(r[0]),y(r[i]));
+     prev=r;
+   }
+   ctx.stroke();
+ }
+ ctx.setLineDash([]);
+ if(show[5])for(const r of pulses){
+    ctx.fillStyle=color[5];ctx.fillRect(x(r[0])-1,22-Math.abs(r[5])*.35,3,Math.abs(r[5])*.35);
+    ctx.beginPath();ctx.arc(x(r[0]),y(r[3]),3.5,0,Math.PI*2);ctx.fill();
+ }
+ const tip=el('hint');tip.hidden=true;
+ if(hover!=null&&pts.length){
+   const r=pts.reduce((a,b)=>Math.abs(x(a[0])-hover)<Math.abs(x(b[0])-hover)?a:b);
+   ctx.fillStyle='#ffffff70';ctx.fillRect(x(r[0]),23,1,h-58);
+   tip.textContent=(r[0]-end).toFixed(3)+' s\n'+[1,2,3,4].map(i=>series[i].padEnd(8)+fmt(r[i])+' V').join('\n')+
+      (r[5]?'\n'+(r[5]>0?'AIN2':'AIN1')+'    '+ms(r[5]):'');
+   tip.hidden=false;tip.style.top='30px';tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth-5,x(r[0])+10))+'px';
+ }
+}
+plot.onpointermove=e=>{hover=e.offsetX;draw()};
+plot.onpointerleave=()=>{hover=null;draw()};
+window.addEventListener('resize',draw);
+async function update(){
+ try{
+  const response=await fetch('/api/voltage?after='+(rows.at(-1)?.[0]??0),{cache:'no-store',signal:AbortSignal.timeout(1800)});
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  if(data.reset)rows=[];
+  rows.push(...data.rows);
+  const cutoff=(rows.at(-1)?.[0]??0)-70;
+  rows=rows.filter(r=>r[0]>=cutoff);
+  live=data.live;outputs=data.outputs;fault=data.fault;offline=false;
+ }catch{live=false;offline=true;fault=null}
+ showVoltageStatus(fault);
+ if(!frozen)draw();
+ setTimeout(update,120);
+}
+draw();update();
+</script>
+{% endblock %}

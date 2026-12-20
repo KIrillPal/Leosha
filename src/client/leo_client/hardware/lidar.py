@@ -16,6 +16,8 @@ from leo_client.modules import fresh
 from leo_protocol.protocol import Scan
 
 LOGGER = logging.getLogger("leo.client.lidar")
+# SDK enumeration keys ports by devpath alone, which collides across USB buses.
+DEFAULT_PORT = "/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0"
 
 
 def _silence_sdk_stdout() -> None:
@@ -79,9 +81,12 @@ class Lidar:
                 break
 
     def _capture(self, ydlidar) -> None:
-        port = "/dev/ydlidar"
-        for _key, value in ydlidar.lidarPortList().items():
-            port = value
+        # Open the stable symlink itself on every retry, even after USB renumbering.
+        port = self._cfg.get("port", DEFAULT_PORT)
+        if not os.path.exists(port):
+            raise RuntimeError(f"LiDAR port unavailable: {port}")
+        if os.path.realpath(port) == os.path.realpath(getattr(self, "imu_port", "/dev/imu")):
+            raise RuntimeError("IMU port is reserved")
         laser = ydlidar.CYdLidar()
         try:
             self._configure(ydlidar, laser, port)

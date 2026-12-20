@@ -7,7 +7,7 @@
   <style>
     body { margin: 0; font-family: Arial, sans-serif; background: #f3f5f7; color: #222; }
     .topbar { background: #1f2937; color: white; padding: 10px 16px; }
-    .tabs { display: flex; gap: 8px; padding: 10px 16px; background: #e5e7eb; border-bottom: 1px solid #d1d5db; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; background: #e5e7eb; border-bottom: 1px solid #d1d5db; }
     .tab { text-decoration: none; color: #111827; background: #f9fafb; border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 12px; }
     .tab.active { background: #2563eb; color: white; border-color: #2563eb; }
     .content { padding: 16px; }
@@ -35,6 +35,8 @@
   <a class="tab {% if active_tab == 'settings' %}active{% endif %}" href="/">Settings</a>
   <a class="tab {% if active_tab == 'teleop' %}active{% endif %}" href="/teleop">Teleoperation</a>
   <a class="tab {% if active_tab == 'lidar' %}active{% endif %}" href="/lidar">LiDAR</a>
+  <a class="tab {% if active_tab == 'voltage' %}active{% endif %}" href="/voltage">Potentiometer</a>
+  <a class="tab {% if active_tab == 'imu' %}active{% endif %}" href="/imu">IMU</a>
   <a class="tab {% if active_tab == 'slam' %}active{% endif %}" href="/slam">SLAM</a>
   <a class="tab {% if active_tab == 'network' %}active{% endif %}" href="/network">Network</a>
   <a class="tab {% if active_tab == 'calibration' %}active{% endif %}" href="/calibration">Calibration</a>

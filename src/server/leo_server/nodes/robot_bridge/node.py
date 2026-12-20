@@ -26,6 +26,7 @@ from leo_server.nodes.robot_bridge.clock_sync import ClockSync
 from leo_server.nodes.robot_bridge.duckdns import DuckDns
 from leo_server.nodes.robot_bridge.link import ServerLink, reply_bytes
 
+_DRIVE_TIMEOUT_S = 0.15
 _LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
 
 
@@ -51,6 +52,9 @@ class RobotBridge(Node):
         super().__init__("robot_bridge")
         self._config = config
         self._preview = None
+        self._wheel = "idle"
+        self._wheel_until = 0.0
+        self.create_subscription(String, "/leo/steering/target", self._on_wheel, 1)
         self._reported_head = None
         self._expires = 0.0
         self._saved = None
@@ -70,6 +74,7 @@ class RobotBridge(Node):
         self._cycle = LoopRate()
         self._sense = LoopRate()
         self._seq = 0
+        self._drive_until = 0.0
         self._speed = 0.0
         self._steer = 0.0
         self._pan_deg = 0.0
@@ -85,6 +90,10 @@ class RobotBridge(Node):
         self._image_pub = self.create_publisher(CompressedImage, "/camera/image/compressed", 10)
         self._joint_pub = self.create_publisher(JointState, "/joint_states", 10)
         self._imu_pub = self.create_publisher(Imu, "/imu", 10)
+        self._imu_data = self.create_publisher(String, "/leo/imu/data", 1)
+        self._imu_settings = None
+        self._imu_id = None
+        self.create_subscription(String, "/leo/imu/settings", self._configure_imu, 1)
         self._applied_pub = self.create_publisher(drive_type(), "/robot/applied", 10)
         self._status_pub = self.create_publisher(String, "/robot/status", 10)
         self._truth_pub = self.create_publisher(String, "/sim/ground_truth", 10)
@@ -94,7 +103,7 @@ class RobotBridge(Node):
         self._published_ip = ""
         self._connected_ip = ""
         self._tf = TransformBroadcaster(self)
-        self.create_subscription(drive_type(), "/cmd/drive", self._on_drive, 10)
+        self.create_subscription(drive_type(), "/cmd/drive", self._on_drive, 1)
         self.create_subscription(JointState, "/cmd/head", self._on_head, 10)
         self.create_subscription(String, "/leo/robot_ip_set", self._on_ip, 10)
         self._publish_robot_ip()
@@ -119,8 +128,28 @@ class RobotBridge(Node):
             ip = self._link.last_peer
         self._link.set_robot_ip(ip)
 
+    def _configure_imu(self, message):
+        self._imu_settings = json.loads(message.data)
+        self._config.client["imu"].update(self._imu_settings)
+
+    def _on_wheel(self, message):
+        request = json.loads(message.data)
+        self._wheel = request["target"]
+        self._wheel_until = request["until"]
+
     def _on_drive(self, message) -> None:
-        self._speed, self._steer = read_drive(message)
+        # Only a recent drive message can renew motion. Subtract queue time
+        # on the shared ROS clock, then expire on the local monotonic clock.
+        stamp = message.header.stamp
+        stamp_ns = stamp.sec * 1_000_000_000 + stamp.nanosec
+        age = (self.get_clock().now().nanoseconds - stamp_ns) / 1e9
+        speed, steer = read_drive(message)
+        if (stamp_ns > 0 and 0 <= age < _DRIVE_TIMEOUT_S
+                and math.isfinite(speed) and math.isfinite(steer)):
+            self._speed, self._steer = speed, steer
+            self._drive_until = time.monotonic() + (_DRIVE_TIMEOUT_S - age)
+        else:
+            self._drive_until = 0.0
         self._send_command()
 
     def _on_head(self, message) -> None:
@@ -144,7 +173,12 @@ class RobotBridge(Node):
             self._config.client["calibration"].update(self._saved)
 
     def _send_command(self) -> None:
-        preview = self._preview if time.monotonic() < self._expires else None
+        now = time.monotonic()
+        stale = now >= self._drive_until
+        preview = self._preview if now < self._expires else None
+        if stale and preview and preview.get("pulse"):
+            preview = {k: v for k, v in preview.items() if k not in ("pulse", "power")}
+        inhibit_drive = stale or bool(preview)
         # On command timeout older clients fall back to these regular setpoints.
         pan, tilt = self._pan_deg, self._tilt_deg
         if preview and self._reported_head is not None:
@@ -154,8 +188,10 @@ class RobotBridge(Node):
             seq=self._seq,
             server_time_ns=self.get_clock().now().nanoseconds,
             calibration={"preview": preview, "saved": self._saved},
-            speed_mps=0.0 if preview else self._speed,
-            steering_rad=0.0 if preview else self._steer,
+            imu_settings=self._imu_settings,
+            wheel_target="idle" if inhibit_drive or now >= self._wheel_until else self._wheel,
+            speed_mps=0.0 if inhibit_drive else self._speed,
+            steering_rad=0.0 if inhibit_drive else self._steer,
             head_pan_deg=pan,
             head_tilt_deg=tilt,
         )
@@ -193,7 +229,12 @@ class RobotBridge(Node):
         self._publish_joints(packet)
         self._publish_scan(packet, ros_now)
         self._publish_image(packet)
-        if packet.gyro_z is not None:
+        if packet.imu is not None:
+            self._imu_data.publish(String(data=json.dumps(packet.imu)))
+            if packet.imu.get("valid") and packet.imu["id"] != self._imu_id:
+                self._imu_id = packet.imu["id"]
+                self._publish_imu(packet)
+        elif packet.gyro_z is not None:
             self._publish_imu(packet)
         if packet.ground_truth is not None:
             message = String()
@@ -244,7 +285,8 @@ class RobotBridge(Node):
         pitch.header.stamp = now
         pitch.header.frame_id = "head_yaw"
         pitch.child_frame_id = "camera"
-        quat = _pitch_quat(math.radians(packet.head_tilt_deg))
+        # Leo tilt increases upward. Positive ROS rotation about +Y points +X down.
+        quat = _pitch_quat(-math.radians(packet.head_tilt_deg))
         pitch.transform.rotation.y = quat[1]
         pitch.transform.rotation.w = quat[3]
         self._tf.sendTransform([yaw, pitch])
@@ -285,7 +327,15 @@ class RobotBridge(Node):
         message = Imu()
         message.header.stamp = self.get_clock().now().to_msg()
         message.header.frame_id = "base_link"
-        message.angular_velocity.z = float(packet.gyro_z)
+        if packet.imu:
+            message.header.frame_id = "imu_link"
+            q = message.orientation
+            q.w, q.x, q.y, q.z = packet.imu["quaternion"]
+            a, g = message.linear_acceleration, message.angular_velocity
+            a.x, a.y, a.z = [v*9.80665 for v in packet.imu["acceleration"]]
+            g.x, g.y, g.z = [math.radians(v) for v in packet.imu["gyro"]]
+        else:
+            message.angular_velocity.z = float(packet.gyro_z)
         self._imu_pub.publish(message)
 
     def _publish_stats(self) -> None:

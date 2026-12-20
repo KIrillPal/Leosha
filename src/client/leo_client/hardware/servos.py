@@ -17,7 +17,9 @@ PARK_HZ = 50.0
 
 
 class Servos:
-    def __init__(self, cfg: dict, calibration: dict) -> None:
+    def __init__(self, cfg: dict, calibration: dict, *, steering=None, enabled=True) -> None:
+        self.steering = steering
+        self.enabled = enabled
         self._cfg = cfg
         self._calibration = calibration
         self._kit = None
@@ -30,7 +32,13 @@ class Servos:
 
     def start(self) -> None:
         try:
-            self._open()
+            if self.enabled:
+                self._open()
+            else:
+                self._fail_all()
+                LOGGER.warning("Actuators disabled. Sensor-only session.")
+            if self.steering is not None:
+                self.steering.start()
         except Exception as exc:
             LOGGER.exception("servos failed to start")
             console.report_exception("servos failed", exc)
@@ -43,7 +51,6 @@ class Servos:
 
         self._kit = ServoKit(channels=int(self._cfg["pca_channels"]), frequency=int(self._cfg["pca_frequency"]))
         self._set_motor_pulses(self._cfg["motor_channel"], self._cfg["motor_pwm_min"], self._cfg["motor_pwm_max"])
-        self._set_motor_pulses(self._cfg["wheel_channel"], self._cfg["wheel_pwm_min"], self._cfg["wheel_pwm_max"])
         self._set_servo(
             self._cfg["neck_channel"],
             self._cfg["neck_actuation_range"],
@@ -59,7 +66,10 @@ class Servos:
         self.apply(self._neutral_throttle(), 0.0, self.pan_servo_deg, self.tilt_servo_deg)
 
     def check(self) -> dict[str, bool]:
-        return {name: bool(self._ok[name]) for name in ACTUATORS}
+        result = {name: bool(self._ok[name]) for name in ACTUATORS}
+        if self.steering is not None:
+            result[WHEEL_SERVO] = self.enabled and not self.steering.failed and self.steering.voltage() is not None
+        return result
 
     def _neutral_throttle(self) -> float:
         from leo_client.calibration import throttle_from_speed
@@ -82,7 +92,9 @@ class Servos:
             self.steering_throttle = float(steering_throttle)
             return
         self._commit(MOTOR, float(motor_throttle), self._write_motor)
-        self._commit(WHEEL_SERVO, float(steering_throttle), self._write_wheel)
+        # Teleoperation uses only GPIO. Allow legacy outputs in other modes.
+        if self.steering is None or steering_throttle or self.steering_throttle:
+            self._commit(WHEEL_SERVO, float(steering_throttle), self._write_wheel)
         if self._ok[NECK_SERVO]:
             self._commit(NECK_SERVO, float(pan_servo_deg), self._write_neck)
         if self._ok[FACE_SERVO]:
@@ -124,6 +136,9 @@ class Servos:
 
     def _write_wheel(self, throttle: float) -> None:
         channel = int(self._cfg["wheel_channel"])
+        if self.steering is not None and not getattr(self, "_wheel_initialized", False):
+            self._set_motor_pulses(channel, self._cfg["wheel_pwm_min"], self._cfg["wheel_pwm_max"])
+            self._wheel_initialized = True
         self._kit.continuous_servo[channel].throttle = throttle
 
     def _write_neck(self, angle: float) -> None:
@@ -135,6 +150,8 @@ class Servos:
         self._kit.servo[channel].angle = angle
 
     def close(self) -> None:
+        if self.steering is not None:
+            self.steering.close()
         if self._kit is None:
             return
         start = (self.motor_throttle, self.steering_throttle, self.pan_servo_deg, self.tilt_servo_deg)

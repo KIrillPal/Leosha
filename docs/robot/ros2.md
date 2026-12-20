@@ -49,7 +49,7 @@ map                          slam_toolbox in teleop_slam
         ├── laser            static launch transform
         └── head_base        static launch transform
             └── head_yaw     robot_bridge, Rz(pan)
-                └── camera   robot_bridge, Ry(tilt)
+                └── camera   robot_bridge, Ry(-tilt)
 ```
 
 Dynamic rotations go to /tf and static offsets to /tf_static. Both dynamic head links have zero translation, so the camera stays at the head origin in TF during motion. The geometry guide gives the physical offsets. The current launch has no separate IMU, wheel, encoder disk, camera optical, or ground projection frames. [CAD reference points](geometry.md)
@@ -69,7 +69,7 @@ Use this table to diagnose launch discrepancies. Check LEO_CONFIG and the live n
 |---|---|---|
 | geometry | L 0.160 m, laser (0.080, 0, 0.120) m, yaw 0, head_base (0.120, 0, 0.170) m | Measured L of 0.1875 m, frame origin, lidar axis, beam height and zero |
 | client.servos | Shared 250 Hz. CH0 ESC, CH1 steering, CH2 pan, CH3 tilt. Pulse ranges 1000–2000, 1000–2000, 300–1800, and 1000–2000 µs respectively | Limits for each device. The CH1 driver supplies PWM and the steering assembly requires TB6612 control |
-| client.calibration | Pan and tilt zeros 135° and 15°, command limits ±135° and −10…75°, inverted steering limited to 0.5 rad, neutral throttle 0.05 | Physical stops, signs, and neutral |
+| client.calibration | Tilt increases upward. Lower and upper servo angles equal zero plus the minimum and maximum command offsets respectively. Pan and tilt zeros 135° and 15°, command limits ±135° and −10…75°, inverted steering limited to 0.5 rad, neutral throttle 0.05 | Physical stops, signs, and neutral |
 | client.lidar | 230400 baud, 10 Hz, 360 rays, 0.02–6 m, inverted sign, zero −90°, mask 150° through −150° below 0.12 m | Scanner type, direction, and obstruction by the head |
 | client.camera | 640 × 480, 30 fps, JPEG 70, imx290 profile | Actual sensor and capture rate |
 | client / modes / odometry | Client command loop 100 Hz, telemetry 30 Hz, modes and odometry 50 Hz, watchdog 100 / 500 ms. IMU, encoder, and visual sources disabled | Observed rates and delays |

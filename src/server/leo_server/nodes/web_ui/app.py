@@ -8,7 +8,9 @@ import time
 
 from flask import Flask, Response, jsonify, render_template, request
 
-_MODULE_ORDER = ("lidar", "camera", "motor", "wheel servo", "neck servo", "face servo")
+from leo_server.nodes.web_ui.motion import linear_acceleration
+
+_MODULE_ORDER = ("lidar", "IMU", "camera", "motor", "wheel servo", "neck servo", "face servo")
 
 
 def robot_status(reply_age_sec: float | None, reply_timeout_sec: float) -> str:
@@ -97,6 +99,34 @@ def create_app(state, publish, calibration=None) -> Flask:
     def teleop():
         return render_template("teleop.html")
 
+    @app.get("/voltage")
+    def voltage():
+        return render_template("voltage.html")
+
+    @app.get("/api/voltage")
+    def voltage_data():
+        return jsonify(calibration.voltage_page(request.args.get("after", 0, type=float)))
+
+    @app.get("/imu")
+    def imu():
+        return render_template("imu.html")
+
+    @app.route("/api/imu", methods=["GET", "POST"])
+    def imu_data():
+        if request.method == "GET":
+            page = calibration.imu_page()
+            page["data"]["linear_mps2"] = linear_acceleration(page["data"], page["settings"]["reference"])
+            page["lidar"] = state.acceleration_snapshot()
+            return jsonify(page)
+        if not request.is_json or request.headers.get("X-Leo-IMU") != "1":
+            return jsonify(error="Use the IMU tab."), 403
+        try:
+            return jsonify(calibration.imu_page(request.get_json() or {}))
+        except (ValueError, KeyError, TypeError) as exc:
+            return jsonify(error=str(exc)), 400
+        except OSError:
+            return jsonify(error="Could not save robot.yaml."), 500
+
     @app.get("/lidar")
     def lidar():
         return render_template("lidar.html")
@@ -119,7 +149,13 @@ def create_app(state, publish, calibration=None) -> Flask:
 
     @app.post("/api/input")
     def input_state():
-        publish("input", request.json or {})
+        data = request.json or {}
+        with state.lock:
+            if state.mode == "pause":
+                return jsonify(error="Robot paused. Select a mode in Settings."), 409
+            if data.get("mode_revision", state.mode_revision) != state.mode_revision:
+                return jsonify(error="Mode changed. Enable control again."), 409
+        publish("input", data)
         return jsonify({"ok": True})
 
     @app.post("/api/ip")
@@ -168,9 +204,11 @@ class UiState:
         self.lock = threading.Lock()
         self.modes = list(modes)
         self.mode = "pause"
+        self.mode_revision = str(time.monotonic_ns())
         self.ui: dict = {}
         self.stats: dict = {}
         self.scan = None
+        self.lidar_accel = None
         self.jpeg = b""
         self.map_png = b""
         self.robot_ip = robot_ip
@@ -180,6 +218,12 @@ class UiState:
         self.reply_noted_at: float | None = None
         self.modules: dict[str, bool] = {}
 
+    def note_mode(self, mode):
+        with self.lock:
+            if self.mode != mode:
+                self.mode = mode
+                self.mode_revision = str(time.monotonic_ns())
+
     def note_reply(self, reply_age_sec: float | None, modules: dict) -> None:
         """Remember a robot-status sample and the time it was observed."""
         with self.lock:
@@ -187,11 +231,21 @@ class UiState:
             self.reply_noted_at = None if reply_age_sec is None else time.monotonic()
             self.modules = {str(name): bool(ok) for name, ok in modules.items()}
 
+    def acceleration_snapshot(self):
+        with self.lock:
+            if self.lidar_accel is None or self.modules.get("lidar") is False:
+                return {"status": "Waiting for LiDAR"}
+            received, reading = self.lidar_accel
+            if time.monotonic() - received > .45:
+                return {"status": "No recent scans"}
+            return reading.copy()
+
     def status_payload(self) -> dict:
         with self.lock:
             age = self._reply_age(time.monotonic())
             return {
                 "mode": self.mode,
+                "mode_revision": self.mode_revision,
                 "ui": self.ui,
                 "stats": self.stats,
                 "robot_ip": self.robot_ip,

@@ -32,6 +32,7 @@ def main() -> None:
     parser.add_argument("--show", action="store_true", help="show the mock top-down window")
     parser.add_argument("--route", action="store_true", help="play the scripted route from the server config")
     parser.add_argument("--duration", type=float, default=0.0, help="stop after this many seconds")
+    parser.add_argument("--no-actuators", action="store_true", help="Sensors and networking only, no motor or servo outputs")
     args = parser.parse_args()
     _configure_logging()
     signal.signal(signal.SIGINT, _end_session)
@@ -39,7 +40,8 @@ def main() -> None:
     from leo_client.session import open_session
 
     try:
-        open_session(args.server, args.sim, args.show, args.route, args.duration, args.addresses or None)
+        open_session(args.server, args.sim, args.show, args.route, args.duration, args.addresses or None,
+                     actuators=not args.no_actuators)
     except KeyboardInterrupt:
         from leo_protocol.console import shutdown_line, write
 
