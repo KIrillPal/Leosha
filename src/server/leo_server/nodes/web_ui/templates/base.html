@@ -72,6 +72,7 @@
   <a class="tab {% if active_tab == 'imu' %}active{% endif %}" href="{{ replay_base }}/imu">IMU</a>
   <a class="tab {% if active_tab == 'slam' %}active{% endif %}" href="{{ replay_base }}/slam">SLAM</a>
   <a class="tab {% if active_tab == 'network' %}active{% endif %}" href="{{ replay_base }}/network">Network</a>
+  {% if record_available and not replay %}<a class="tab {% if active_tab == 'connections' %}active{% endif %}" href="/connections">Connections</a>{% endif %}
   <a class="tab {% if active_tab == 'calibration' %}active{% endif %}" href="{{ replay_base }}/calibration">Calibration</a>
 
   {% if replay %}

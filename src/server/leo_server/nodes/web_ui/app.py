@@ -202,6 +202,8 @@ def create_app(state, publish, calibration=None, camera=None, replay_config=None
         from .replays import LiveCapture, install
         capture = LiveCapture(replay_config, state, calibration, controls)
         install(app, capture.root, capture, state.modes)
+        from .connections import install as install_connections
+        install_connections(app, capture.root.parent, state, calibration)
     return app
 
 

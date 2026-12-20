@@ -38,6 +38,9 @@ def main() -> None:
     signal.signal(signal.SIGINT, _end_session)
     signal.signal(signal.SIGTERM, _end_session)
     from leo_client.session import open_session
+    if not args.sim:
+        from leo_client.connections import start
+        start()
 
     try:
         open_session(args.server, args.sim, args.show, args.route, args.duration, args.addresses or None,
