@@ -6,7 +6,7 @@ import subprocess
 import time
 
 SITES = ("google.com", "ya.ru")
-WINDOW = 30
+WINDOW = 40
 
 
 def website(host, adapter):

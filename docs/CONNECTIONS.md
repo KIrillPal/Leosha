@@ -42,7 +42,7 @@ adapter failures and disappearing access points can prevent reconnection.
 
 Choose Pause and scan first. A test requires a current Wi-Fi profile and a different
 saved profile with a recent compatible access point. The Pi verifies both before
-starting a 30-second NetworkManager checkpoint. The window includes association,
+starting a 40-second NetworkManager checkpoint. The window includes association,
 DHCP and NetBird reconnect time. The checkpoint expires even if the server responds.
 The client checks the original UUID on return and retries it once after 10 seconds
 if necessary. It will not override a third profile selected independently.
@@ -70,7 +70,7 @@ even when the robot client is stopped. A healthy API does not guarantee healthy
 robot telemetry. Missing credentials and explicit authentication failures require
 repairing the pairing and do not trigger switching.
 
-After 60 seconds of lost contact the service cycles through recently visible,
+After 180 seconds of lost contact the service cycles through recently visible,
 compatible saved profiles on the selected adapter, including profiles saved with
 autoconnect off. Creating a saved profile makes it eligible for recovery. Each
 accepted activation gets 60 seconds including association, DHCP and tunnel setup.

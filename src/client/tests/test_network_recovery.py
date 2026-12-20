@@ -31,57 +31,57 @@ def test_manual_switches_do_not_pause_or_restart_the_outage():
     assert s.loop.online
     s.step(13, "B")
     s.step(44, "C")
-    s.step(70, "B", good=True)
-    s.step(72, "B")
+    s.step(190, "B", good=True)
+    s.step(192, "B")
     assert not s.requests
-    s.step(73, "B")
-    s.step(101, "C")
-    s.step(132, "B")
-    assert s.requests == [(73, "A")]
-    s.step(133, "B")
-    assert s.requests == [(73, "A"), (133, "C")]
+    s.step(193, "B")
+    s.step(221, "C")
+    s.step(252, "B")
+    assert s.requests == [(193, "A")]
+    s.step(253, "B")
+    assert s.requests == [(193, "A"), (253, "C")]
 
 
 def test_rounds_survive_failed_association_and_automatic_fallback():
     s = Simulation()
-    for t in range(301):
+    for t in range(421):
         s.step(t)
-    assert s.requests == [(60, "B"), (120, "C"), (180, "B"), (240, "C"), (300, "B")]
+    assert s.requests == [(180, "B"), (240, "C"), (300, "B"), (360, "C"), (420, "B")]
 
 
 def test_revisit_original_and_resume_after_a_new_loss():
     s = Simulation()
     s.step(0)
-    s.step(60)
-    s.step(120, "B")
-    s.step(180, "C")
-    assert s.requests == [(60, "B"), (120, "C"), (180, "A")]
-    for t in range(236, 247):
+    s.step(180)
+    s.step(240, "B")
+    s.step(300, "C")
+    assert s.requests == [(180, "B"), (240, "C"), (300, "A")]
+    for t in range(356, 367):
         s.step(t, good=True)
     assert not s.loop.online  # exactly ten seconds
-    assert s.step(247, good=True) == "Connected"
+    assert s.step(367, good=True) == "Connected"
     assert s.loop.lost is None
     s.step(500, good=True)
     s.step(501)
-    s.step(560)
+    s.step(680)
     assert len(s.requests) == 3
-    s.step(561)
-    assert s.requests[-1] == (561, "B")
+    s.step(681)
+    assert s.requests[-1] == (681, "B")
 
 
 def test_stability_is_continuous_on_one_profile():
     s = Simulation()
     s.step(0)
-    for t in range(52, 62):
+    for t in range(172, 182):
         s.step(t, good=True)
-    for t in range(62, 70):
+    for t in range(182, 190):
         s.step(t, "B", good=True)
     assert not s.loop.online
-    s.step(75, "B", good=True)
+    s.step(195, "B", good=True)
     assert not s.loop.online
-    s.step(76, "B")
-    assert s.requests == [(76, "A")]
-    for t in range(77, 89):
+    s.step(196, "B")
+    assert s.requests == [(196, "A")]
+    for t in range(197, 209):
         s.step(t, "A", good=True)
     assert s.loop.online
 
@@ -89,24 +89,24 @@ def test_stability_is_continuous_on_one_profile():
 def test_usb_loss_stale_aps_and_return_without_current_profile():
     loop = recovery.Recovery()
     run = Mock(return_value={"ok": True})
-    for t in (0, 60, 120):
+    for t in (0, 180, 240):
         loop.observe(t, False, {}, run)
     run.assert_not_called()
     state = snapshot(None, "A", "B")
     state["scan_age"] = None
     state["profiles"][0]["seen_age"] = 46
     state["profiles"][1]["strength"] = None
-    for t in range(121, 142):
+    for t in range(241, 262):
         loop.observe(t, False, state, run)
     assert [c.args[0]["action"] for c in run.call_args_list] == ["scan", "scan"]
-    loop.observe(142, False, snapshot(None, "B"), run)
+    loop.observe(262, False, snapshot(None, "B"), run)
     run.assert_called_with(dict(action="recover", adapter="wlan1", current=None, uuid="B"))
 
 
 def test_rejected_activation_does_not_block_next_network():
     loop = recovery.Recovery()
     run = Mock(side_effect=[{}, {"ok": True}])
-    for t in (0, 60, 62):
+    for t in (0, 180, 182):
         loop.observe(t, False, snapshot("A", "A", "B", "C"), run)
     assert [c.args[0]["uuid"] for c in run.call_args_list] == ["B", "C"]
 

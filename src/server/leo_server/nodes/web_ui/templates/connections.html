@@ -106,8 +106,8 @@
     test.disabled=btn.disabled||!current.can_try;
     function ask(trial){
       selected=p.uuid;action=trial?'try':'connect';
-      by('switchTitle').textContent=trial?'Try for 30 seconds?':'Switch Wi-Fi network?';
-      by('switchInfo').textContent=trial?'The 30-second window includes joining Wi-Fi. Leo will check the server, google.com and ya.ru, then switch back even if all checks succeed. Telemetry may pause.':switchInfo;
+      by('switchTitle').textContent=trial?'Try for 40 seconds?':'Switch Wi-Fi network?';
+      by('switchInfo').textContent=trial?'The 40-second window includes joining Wi-Fi. Leo will check the server, google.com and ya.ru, then switch back even if all checks succeed. Telemetry may pause.':switchInfo;
       by('confirmSwitch').textContent=trial?'Try Network':'Connect';
       by('targetSsid').textContent=p.ssid;confirm.showModal();
     }
@@ -138,7 +138,7 @@
    const reached=['google.com','ya.ru'].filter(k=>checks[k]!=null).length;
    mark('internet',reached>0,'Yes · '+reached+'/2',missing==='Not tested'?missing:'No · 0/2');
    mark('return',t.restored,'Restored','Unconfirmed');
-   const status=t.status==='rejected'?'Test declined. Check availability again.':incomplete?'Test interrupted.':'First successes within 30 seconds of starting the switch.';
+   const status=t.status==='rejected'?'Test declined. Check availability again.':incomplete?'Test interrupted.':'First successes within 40 seconds of starting the switch.';
    by('trialCaption').textContent=status+' Previous network: '+t.original+'.';
  }
  function render(data){
@@ -159,8 +159,8 @@
    by('saved').replaceChildren(...data.profiles.map(p=>row(p,enabled)));
    if(!data.profiles.length)by('saved').append(cell('row hint',data.healthy?'No saved Wi-Fi networks.':'Waiting for profiles from the robot.'));
    if(warning)note(warning,true);
-   else if(data.testing && data.elapsed!=null)note(data.elapsed<30?
-     'Trying Wi-Fi · about '+Math.ceil(30-data.elapsed)+' s left. A temporary loss of telemetry is expected.':
+   else if(data.testing && data.elapsed!=null)note(data.elapsed<40?
+     'Trying Wi-Fi · about '+Math.ceil(40-data.elapsed)+' s left. A temporary loss of telemetry is expected.':
      'Restoring the previous Wi-Fi network. Waiting for the test report…');
    else if(data.busy)note(messages[data.status]);
    else if(!data.healthy)note('Robot network data unavailable. Showing last known information.',true);

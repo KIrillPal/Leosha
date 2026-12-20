@@ -15,7 +15,7 @@ else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from connections import CONFIG, nm, probe
 
-OUTAGE = 60
+OUTAGE = 180
 ATTEMPT = 60
 STABLE = 10
 POLL = 2

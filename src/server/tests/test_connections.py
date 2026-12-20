@@ -182,7 +182,7 @@ def test_try_checkpoint_and_original_guard():
         manager.run(dict(cmd,previous="other"))
     assert not calls
     assert manager.run(cmd)["checkpoint"]=="cp"
-    assert calls==[(["device"],30,0),("profile","device","ap")]
+    assert calls==[(["device"],40,0),("profile","device","ap")]
 
 
 @pytest.mark.parametrize("joined,server,web",[
@@ -204,7 +204,7 @@ def test_local_trial_even_without_server(monkeypatch,tmp_path,joined,server,web)
         if cmd["action"]=="try":
             return dict(ok=True, started=0)
         assert cmd["action"]=="trial_state"
-        return dict(uuid="B" if joined and 3<=elapsed[0]<30 else "A")
+        return dict(uuid="B" if joined and 3<=elapsed[0]<40 else "A")
     def check(host,adapter):
         probes.append(elapsed[0])
         return host in web
@@ -217,8 +217,8 @@ def test_local_trial_even_without_server(monkeypatch,tmp_path,joined,server,web)
     path=tmp_path/"pending.json"
     trial=t.Trial(path,nm,probe)
     trial.run("abc","B",sample()["snapshot"])
-    assert elapsed[0]==pytest.approx(30)
-    assert all(3<=v<30 for v in probes)
+    assert elapsed[0]==pytest.approx(40)
+    assert all(3<=v<40 for v in probes)
     assert bool(probes)==joined
     assert trial.data["joined"]==joined and trial.data["restored"]
     assert (trial.data["checks"]["server"] is not None)==server

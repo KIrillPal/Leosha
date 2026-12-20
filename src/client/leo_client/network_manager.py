@@ -170,7 +170,7 @@ class Manager:
             # NetworkManager itself rolls back, even if the agent or tunnel disappears.
             started = time.monotonic()
             checkpoint = self.manager.CheckpointCreate(
-                self.dbus.Array([target[1]],signature="o"), self.dbus.UInt32(30 if trial else 60),
+                self.dbus.Array([target[1]],signature="o"), self.dbus.UInt32(40 if trial else 60),
                 self.dbus.UInt32(0))
             try:
                 self.manager.ActivateConnection(*target)
